@@ -1,0 +1,12 @@
+schema_version = "1.0.0"
+id = "image_to_model_fbx"
+version = "0.1.0"
+name = "Image to Model FBX"
+tagline = "Reconstruct images with a local TripoSR engine"
+maintainer = "codenfig"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+[permissions]
+files = "Read input images and local engine, export reconstructed models"
+network = "External engine may download pretrained model weights"
