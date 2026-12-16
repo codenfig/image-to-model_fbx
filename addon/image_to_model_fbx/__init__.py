@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 2, 0), "blender": (4, 2, 0),
+           "version": (0, 2, 1), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 import bpy
-from . import human
+from . import human, workflow
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
@@ -28,6 +28,8 @@ class Settings(bpy.types.PropertyGroup):
     height: bpy.props.FloatProperty(name="Height (0 = preserve)", min=0, max=10, default=0)
     smoothing: bpy.props.IntProperty(name="Gentle smoothing iterations", min=0, max=5, default=1)
     auto_rig: bpy.props.BoolProperty(name="Experimental auto-rig", default=False)
+    advanced: bpy.props.BoolProperty(name="Advanced settings", default=False)
+    last_fbx: bpy.props.StringProperty(name="Last saved FBX", default="", options={"SKIP_SAVE"})
     busy: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
     status: bpy.props.StringProperty(default="", options={"SKIP_SAVE"})
 
@@ -68,32 +70,74 @@ def materialize(obj, folder, baked):
 class Generate(bpy.types.Operator):
     bl_idname = "image2fbx.generate"
     bl_label = "Generate human character"
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
+    filter_glob: bpy.props.StringProperty(default="*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff", options={"HIDDEN"})
+    automatic: bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})
     _process = None
     _timer = None
     _log = None
     _temp = None
+
+    def invoke(self, context, event):
+        if self.automatic:
+            if context.scene.image2fbx.busy or context.mode != "OBJECT":
+                self.report({"ERROR"}, "Wait for the current job or switch to Object Mode")
+                return {"CANCELLED"}
+            context.window_manager.fileselect_add(self)
+            return {"RUNNING_MODAL"}
+        return self.execute(context)
 
     def execute(self, context):
         s = context.scene.image2fbx
         if s.busy or context.mode != "OBJECT":
             self.report({"ERROR"}, "Wait for the current job or switch to Object Mode")
             return {"CANCELLED"}
-        image, python, engine = map(path,(s.image,s.python,s.engine))
-        if not all((s.image,s.python,s.engine)) or not image.is_file() or not python.is_file() or not (engine/"run.py").is_file():
-            self.report({"ERROR"}, "Select valid image, TripoSR Python and engine folder")
+        if self.automatic:
+            s.image = self.filepath
+            if not s.image:
+                self.report({"ERROR"}, "Choose one full-body human image")
+                return {"CANCELLED"}
+        image = path(s.image)
+        if not s.image or not image.is_file() or image.suffix.lower() not in workflow.IMAGE_EXTENSIONS:
+            self.report({"ERROR"}, "Choose a valid PNG, JPG, WEBP, BMP or TIFF image")
             return {"CANCELLED"}
-        if s.forward[-1] == s.up[-1]:
+        engine, python = path(s.engine), path(s.python)
+        if not (s.engine and s.python and python.is_file() and (engine/"run.py").is_file()):
+            try:
+                engine, python, detected_pose = workflow.find_engine()
+                s.engine, s.python = str(engine), str(python)
+                if detected_pose:
+                    s.pose_python = str(detected_pose)
+            except FileNotFoundError as exc:
+                s.status = str(exc)
+                self.report({"ERROR"}, str(exc))
+                return {"CANCELLED"}
+        forward, up = ("X","Z") if self.automatic else (s.forward,s.up)
+        if forward[-1] == up[-1]:
             self.report({"ERROR"}, "Forward and up must be different axes")
             return {"CANCELLED"}
         pose_python=path(s.pose_python)
-        if not (s.pose_python and pose_python.is_file()) and not s.manual:
+        if not (s.pose_python and pose_python.is_file()):
+            candidate=engine.parent / ".pose-venv/bin/python"
+            if candidate.is_file():
+                s.pose_python=str(candidate)
+                pose_python=candidate
+        # The one-click button explicitly asks for a human image. Treat selection
+        # as user confirmation, not verified detection. Cartoon failures fall back.
+        manual = self.automatic or s.manual
+        if not (s.pose_python and pose_python.is_file()) and not manual:
             self.report({"ERROR"}, "Configure Pose Python or explicitly confirm a human")
             return {"CANCELLED"}
         self._scene=context.scene
         self._config = dict(image=image,python=python,engine=engine,pose_python=pose_python,
-                            manual=s.manual,resolution=s.resolution,baked=s.texture,texres=s.texture_resolution,
-                            forward=s.forward,up=s.up,rotation=tuple(s.rotation),ground=s.ground,height=s.height,
-                            smoothing=s.smoothing,auto_rig=s.auto_rig)
+                            manual=manual,resolution=128 if self.automatic else s.resolution,
+                            baked=True if self.automatic else s.texture,
+                            texres="1024" if self.automatic else s.texture_resolution,
+                            forward=forward,up=up,rotation=(0,0,0) if self.automatic else tuple(s.rotation),
+                            ground=True if self.automatic else s.ground,height=0 if self.automatic else s.height,
+                            smoothing=1 if self.automatic else s.smoothing,
+                            auto_rig=True if self.automatic else s.auto_rig, automatic=self.automatic)
+        s.last_fbx=""
         self._landmarks=[]
         s.busy=True
         try:
@@ -188,7 +232,18 @@ class Generate(bpy.types.Operator):
                 else:
                     try: human.rig(context,objects[0],self._landmarks)
                     except Exception as exc: warnings.append("Rig failed: "+str(exc))
-            self._scene.image2fbx.status="Generated human"+(" | "+"; ".join(warnings) if warnings else "")
+            if c["automatic"]:
+                if not self._landmarks:
+                    warnings.append("Pose not verified; approximate template rig")
+                dest=workflow.output_path(c["image"])
+                human.select_only(context,objects)
+                result=bpy.ops.image2fbx.export(filepath=str(dest))
+                if result != {"FINISHED"} or not dest.is_file() or dest.stat().st_size == 0:
+                    raise RuntimeError("Character imported, but automatic FBX export failed. Use Advanced to export manually.")
+                self._scene.image2fbx.last_fbx=str(dest)
+                self._scene.image2fbx.status="FBX saved: "+dest.name+(" | "+"; ".join(warnings) if warnings else "")
+            else:
+                self._scene.image2fbx.status="Generated human"+(" | "+"; ".join(warnings) if warnings else "")
             self.report({"WARNING"} if warnings else {"INFO"},self._scene.image2fbx.status)
             self.cleanup(context)
             return {"FINISHED"}
@@ -259,6 +314,17 @@ class Export(bpy.types.Operator):
             context.view_layer.objects.active=active
         return {"FINISHED"}
 
+class OpenOutput(bpy.types.Operator):
+    bl_idname="image2fbx.open_output"
+    bl_label="Open FBX folder"
+    def execute(self,context):
+        last=context.scene.image2fbx.last_fbx
+        if not last or not Path(last).is_file():
+            self.report({"ERROR"},"No saved FBX to open")
+            return {"CANCELLED"}
+        bpy.ops.wm.path_open(filepath=str(Path(last).parent))
+        return {"FINISHED"}
+
 class Panel(bpy.types.Panel):
     bl_label="Image2Human FBX"
     bl_idname="VIEW3D_PT_image2fbx"
@@ -268,20 +334,29 @@ class Panel(bpy.types.Panel):
     def draw(self,context):
         s=context.scene.image2fbx; layout=self.layout
         col=layout.column();col.enabled=not s.busy
-        for name in ("image","python","engine","pose_python","manual","resolution","texture"):
-            col.prop(s,name)
-        if s.texture: col.prop(s,"texture_resolution")
-        col.label(text="Orientation and refinement")
-        for name in ("forward","up","rotation","ground","height","smoothing","auto_rig"):
-            col.prop(s,name)
-        col.operator("image2fbx.generate")
-        col.operator("image2fbx.orient")
-        col.operator("image2fbx.rig")
-        col.operator("image2fbx.export")
+        col.operator("image2fbx.generate",text="Choose Human Image & Create FBX",icon="IMAGE_DATA").automatic=True
         if s.busy: layout.label(text="Esc cancels generation")
-        if s.status: layout.label(text=s.status[:100])
+        if s.last_fbx:
+            layout.label(text=Path(s.last_fbx).name,icon="CHECKMARK")
+            layout.operator("image2fbx.open_output",icon="FILE_FOLDER")
+        if s.status:
+            for i in range(0,len(s.status),55):
+                layout.label(text=s.status[i:i+55])
+        layout.prop(s,"advanced")
+        if s.advanced:
+            col=layout.column(); col.enabled=not s.busy
+            for name in ("image","python","engine","pose_python","manual","resolution","texture"):
+                col.prop(s,name)
+            if s.texture: col.prop(s,"texture_resolution")
+            col.label(text="Orientation and refinement")
+            for name in ("forward","up","rotation","ground","height","smoothing","auto_rig"):
+                col.prop(s,name)
+            col.operator("image2fbx.generate",text="Generate with advanced settings").automatic=False
+            col.operator("image2fbx.orient")
+            col.operator("image2fbx.rig")
+            col.operator("image2fbx.export")
 
-classes=(Settings,Generate,Orient,Rig,Export,Panel)
+classes=(Settings,Generate,Orient,Rig,Export,OpenOutput,Panel)
 def register():
     for cls in classes: bpy.utils.register_class(cls)
     bpy.types.Scene.image2fbx=bpy.props.PointerProperty(type=Settings)

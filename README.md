@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.2.0
+# Image to Model FBX — Human Character Edition 0.2.1
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -18,20 +18,17 @@ If you have not cloned the repository: `git clone https://github.com/codenfig/im
 
 The TripoSR setup retains an existing environment if `run.py --help` succeeds. For a fresh installation it pins PyTorch 2.2.2, TorchVision 0.17.2, NumPy 1.26.4, Numba 0.60.0, llvmlite 0.43.0 and ONNX Runtime 1.19.2; installs scikit-build-core/pybind11 before torchmcubes compilation; limits native build concurrency to four; and disables the Homebrew cleanup that previously failed. First reconstruction may download model weights. Refer to the upstream [TripoSR README](https://github.com/VAST-AI-Research/TripoSR) for native dependency failures. Do not reinstall a working environment solely for this release.
 
-## Install and use
+## One-image workflow (default)
 
-Install the generated `image_to_model_fbx-0.2.0.zip` using Blender Preferences → Get Extensions → Install from Disk. In the 3D viewport press N and open Image2FBX.
+Install `image_to_model_fbx-0.2.1.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. In Object Mode click **Choose Human Image & Create FBX**, select one full-body human image in the file picker, and wait. No engine paths or export dialog are required for the normal setup.
 
-1. Select a single full-body, preferably front-facing, human photograph or cartoon with separate arms/legs and a simple background.
-2. Set TripoSR Python to `<project>/TripoSR/.venv/bin/python` and TripoSR directory to `<project>/TripoSR`. Set Pose Python to `<project>/.pose-venv/bin/python`.
-3. Leave **I confirm this is one human** unchecked for automatic detection. If a cartoon is rejected, manually confirm that the image contains one human and retry. This is an explicit bypass, not a successful AI detection. No object-generator mode is offered.
-4. Choose mesh resolution 128 initially, bake texture with 1024 pixels. Generate human character. Esc cancels the local subprocess.
-5. Inspect from Front view, Material Preview. Import defaults: OBJ forward X, up Z. Upstream camera coordinates describe x back, y right, z up; the tested Blender 4.3 importer maps its selected forward axis to +Y, so this maps source -X toward Blender front (-Y). Actual inferred poses can differ. Use Correction XYZ in degrees and Apply orientation / ground on the unrigged mesh; rotation is incremental for this button. For an existing sideways model, try Z ±90. Ground centers XY and moves the lowest bounding point to Z=0. Height 0 preserves scale; enter a positive value to normalize height in Blender units.
-6. Optional smoothing is non-destructive (no topology or UV changes). Check whether it softens fine details or seams.
-7. Correct the orientation BEFORE enabling automatic rigging or clicking Create experimental humanoid rig. The skeleton uses estimated frontal pose landmark coordinates or a clearly approximate generic template for manual confirmations, and normalized proximity weights. Hands/feet are simple bones, not finger or facial rigs. Adjust bones in Edit Mode and inspect weights/deformation in Pose Mode. It will not turn a posed character into a T-pose.
-8. Select the human mesh and Export human FBX. Its associated armature is included automatically. The exporter embeds packed textures where supported and uses -Z forward/Y up. It does not bake animation. Inspect in the receiving application.
+The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings.
 
-For an existing human mesh imported manually, enable explicit human confirmation to use the rig and export tools.
+The default workflow detects a pose when MediaPipe is installed, reconstructs a 128-resolution model with a 1024-pixel texture, corrects orientation (OBJ forward X, up Z), centers it on the ground, smooths it, attempts experimental rigging, and automatically saves a uniquely named FBX under `~/Documents/Image2Human FBX`. Existing FBX files are not overwritten. Click Open FBX folder to locate the result. If the rig fails, a mesh-only FBX may still be saved with a warning; inspect the status. Choosing a human image explicitly confirms it is human; a failed or unavailable pose detector falls back to an approximate template rig with a warning, not a verified pose. Do not use this mode for nonhuman objects. Esc cancels reconstruction.
+
+## Advanced mode
+
+Advanced exposes the previous controls: choose the image, engine paths, pose Python, explicit human confirmation, mesh/texture resolution, source axes, ground alignment, height, smoothing and experimental auto-rig. For manual generation, inspect the character before applying orientation and rigging, then click Export human FBX. Use a single front-facing human with separate limbs and a simple background. Source coordinates describe x back, y right, z up; tested Blender OBJ import maps selected forward to +Y. Correct any remaining orientation before rigging. Height 0 preserves scale. Nonzero height normalizes height in Blender units. Smoothing does not retopologize the model. The exporter includes the associated armature and packed textures, and does not bake animation. If an external mesh is imported, explicitly confirm it is human before rigging/export.
 
 ## Model choices and limitations
 
