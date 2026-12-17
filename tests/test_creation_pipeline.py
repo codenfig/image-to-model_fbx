@@ -101,7 +101,7 @@ try:
         else: raise AssertionError("Fixture timed out")
         assert result=={"FINISHED"}, settings.status
         assert settings.stage==5 and not settings.busy
-        assert settings.job_state=="WARNING" and "approximate template rig" in settings.result_warning
+        assert settings.job_state=="WARNING" and "mesh-fitted rig is approximate" in settings.result_warning
         fbx=Path(settings.last_fbx)
         assert fbx.is_file() and fbx.stat().st_size>0
         import json

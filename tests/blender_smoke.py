@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert addon.materialize(obj,folder,True)
     assert any(n.type=="TEX_IMAGE" and n.image.packed_file for n in obj.data.materials[0].node_tree.nodes)
     arm=human.rig(bpy.context,obj,[])
-    assert len(arm.data.bones)==17
+    assert len(arm.data.bones)==21
     assert all(abs(sum(g.weight for g in v.groups)-1)<1e-5 for v in obj.data.vertices)
     # Select only mesh; exporter must include its rig.
     human.select_only(bpy.context,[obj])

@@ -2,6 +2,7 @@
 import math
 import bpy
 from mathutils import Vector, Euler
+from .rig_fit import fit_joints
 
 
 def select_only(context, objects):
@@ -93,56 +94,111 @@ def joint_positions(lo, hi, landmarks):
     return {k:point(*v) for k,v in defaults.items()}
 
 
-def rig(context, obj, landmarks):
-    if obj.parent or any(m.type == 'ARMATURE' for m in obj.modifiers):
-        raise ValueError('Mesh already has a parent or rig')
-    if not obj.data.vertices:
-        raise ValueError('Empty mesh')
-    lo,hi=bounds([obj]); p=joint_positions(lo,hi,landmarks)
-    data=bpy.data.armatures.new('Human skeleton')
-    arm=bpy.data.objects.new(obj.name+' Rig',data)
-    context.collection.objects.link(arm)
-    arm.show_in_front=True
-    select_only(context,[arm])
-    bpy.ops.object.mode_set(mode='EDIT')
-    specs=[]
-    def bone(name,start,end,parent=None):
-        a,b=p[start].copy(),p[end].copy()
-        if (b-a).length < .0001:
-            b.z += max((hi.z-lo.z)*.01,.0001)
-        eb=data.edit_bones.new(name); eb.head=a; eb.tail=b
-        if parent: eb.parent=data.edit_bones[parent]
-        specs.append((name,a,b))
-    try:
-        bone('hips','hip','chest'); bone('spine','chest','neck','hips'); bone('head','neck','head','spine')
-        for s in ('L','R'):
-            bone('shoulder.'+s,'chest','shoulder.'+s,'spine')
-            bone('upper_arm.'+s,'shoulder.'+s,'elbow.'+s,'shoulder.'+s)
-            bone('forearm.'+s,'elbow.'+s,'wrist.'+s,'upper_arm.'+s)
-            bone('hand.'+s,'wrist.'+s,'hand.'+s,'forearm.'+s)
-            bone('thigh.'+s,'hip.'+s,'knee.'+s,'hips')
-            bone('shin.'+s,'knee.'+s,'ankle.'+s,'thigh.'+s)
-            bone('foot.'+s,'ankle.'+s,'toe.'+s,'shin.'+s)
-    finally:
-        bpy.ops.object.mode_set(mode='OBJECT')
-    # Deterministic distance weights work even for disconnected triangle meshes.
-    # Not anatomy-aware, and may blend nearby limbs. Inspect and paint weights.
-    groups={name:obj.vertex_groups.new(name=name) for name,_,_ in specs}
-    eps=max((hi.z-lo.z)*.025,1e-6)
-    segments=[(n,a,b-a,(b-a).length_squared) for n,a,b in specs]
+def skin_weights(obj, arm):
+    """Normalize up to four proximity weights; penalize crossing body sides."""
+    lo,hi=bounds([obj])
+    height=max(hi.z-lo.z,1e-6)
+    center=(lo.x+hi.x)/2
+    groups={}
+    segments=[]
+    for b in arm.data.bones:
+        if not b.use_deform: continue
+        group=obj.vertex_groups.get(b.name) or obj.vertex_groups.new(name=b.name)
+        # Remove only this rig's weights; keep unrelated vertex groups.
+        if len(obj.data.vertices): group.remove(list(range(len(obj.data.vertices))))
+        groups[b.name]=group
+        a=arm.matrix_world @ b.head_local
+        end=arm.matrix_world @ b.tail_local
+        direction=end-a
+        segments.append((b.name,a,direction,max(direction.length_squared,1e-12)))
+    if not segments: raise ValueError("No deform bones found")
+    eps=max(height*.018,1e-6)
     for v in obj.data.vertices:
         q=obj.matrix_world @ v.co
         distances=[]
         for name,a,d,l2 in segments:
             t=max(0.,min(1.,(q-a).dot(d)/l2))
-            distances.append(((q-a-d*t).length,name))
-        nearest=sorted(distances)[:3]
-        weights=[1/(dist+eps)**4 for dist,_ in nearest]
+            dist=(q-a-d*t).length
+            side = 1 if name.endswith(".L") else -1 if name.endswith(".R") else 0
+            if side and (q.x-center)*side < -height*.035:
+                dist+=height*.12
+            distances.append((dist,name))
+        nearest=sorted(distances)[:4]
+        weights=[1/(dist+eps)**5 for dist,_ in nearest]
         total=sum(weights)
-        for (_,name),w in zip(nearest,weights): groups[name].add([v.index],w/total,'REPLACE')
+        kept=[(name,w) for (_,name),w in zip(nearest,weights) if w/total>0.0001]
+        total=sum(w for _,w in kept)
+        for name,w in kept: groups[name].add([v.index],w/total,'REPLACE')
+
+
+def rig(context, obj, landmarks):
+    if obj.parent or any(m.type == 'ARMATURE' for m in obj.modifiers):
+        raise ValueError('Mesh already has a parent or rig')
+    if not obj.data.vertices:
+        raise ValueError('Empty mesh')
+    lo,hi=bounds([obj])
+    p,source=fit_joints(obj,lo,hi,landmarks,joint_positions(lo,hi,landmarks))
+    # Low-quality/non-surface fallback still supports the extended bone chain.
+    p.setdefault("spine_mid",(p["hip"]+p["chest"])/2)
+    p.setdefault("head_base",(p["neck"]+p["head"])*.5)
+    for s in ("L","R"):
+        p.setdefault("ball."+s,(p["ankle."+s]+p["toe."+s])/2)
+    data=bpy.data.armatures.new('Human skeleton')
+    arm=bpy.data.objects.new(obj.name+' Rig',data)
+    context.collection.objects.link(arm)
+    arm.show_in_front=True
+    data.display_type='OCTAHEDRAL'
+    arm["image2human_fit"]=source
+    select_only(context,[arm])
+    bpy.ops.object.mode_set(mode='EDIT')
+    def bone(name,start,end,parent=None):
+        a,b=p[start].copy(),p[end].copy()
+        if (b-a).length < .0001:
+            b.z += max((hi.z-lo.z)*.01,.0001)
+        eb=data.edit_bones.new(name); eb.head=a; eb.tail=b
+        if parent:
+            eb.parent=data.edit_bones[parent]
+            eb.use_connect=(eb.head-eb.parent.tail).length<1e-5
+        if abs((b-a).normalized().dot(Vector((0,1,0))))<.98:
+            eb.align_roll(Vector((0,1,0)))
+    try:
+        bone('hips','hip','spine_mid')
+        bone('spine','spine_mid','chest','hips')
+        bone('chest','chest','neck','spine')
+        bone('neck','neck','head_base','chest')
+        bone('head','head_base','head','neck')
+        for s in ('L','R'):
+            bone('clavicle.'+s,'chest','shoulder.'+s,'chest')
+            bone('upper_arm.'+s,'shoulder.'+s,'elbow.'+s,'clavicle.'+s)
+            bone('forearm.'+s,'elbow.'+s,'wrist.'+s,'upper_arm.'+s)
+            bone('hand.'+s,'wrist.'+s,'hand.'+s,'forearm.'+s)
+            bone('thigh.'+s,'hip.'+s,'knee.'+s,'hips')
+            bone('shin.'+s,'knee.'+s,'ankle.'+s,'thigh.'+s)
+            bone('foot.'+s,'ankle.'+s,'ball.'+s,'shin.'+s)
+            bone('toe.'+s,'ball.'+s,'toe.'+s,'foot.'+s)
+    finally:
+        bpy.ops.object.mode_set(mode='OBJECT')
+    for b in data.bones:
+        b.color.palette="THEME04" if b.name.endswith(".L") else "THEME01" if b.name.endswith(".R") else "THEME03"
+    skin_weights(obj,arm)
     matrix=obj.matrix_world.copy(); obj.parent=arm; obj.matrix_world=matrix
     mod=obj.modifiers.new('Humanoid deformation','ARMATURE'); mod.object=arm
+    obj["image2human_fit"]=source
     select_only(context,[obj,arm]); return arm
+
+
+def selected_rig(context):
+    meshes=[o for o in context.selected_objects if o.type=="MESH"]
+    arms=[o for o in context.selected_objects if o.type=="ARMATURE"]
+    for mesh in meshes:
+        arms.extend(m.object for m in mesh.modifiers if m.type=="ARMATURE" and m.object)
+        if mesh.parent and mesh.parent.type=="ARMATURE": arms.append(mesh.parent)
+    arms=list(set(arms))
+    if len(arms)!=1: raise ValueError("Select exactly one character or armature")
+    arm=arms[0]
+    linked=[o for o in context.scene.objects if o.type=="MESH" and any(m.type=="ARMATURE" and m.object==arm for m in o.modifiers)]
+    if not linked: raise ValueError("No mesh bound to this armature")
+    return arm,linked
 
 
 def arrange_sheet(context, groups):

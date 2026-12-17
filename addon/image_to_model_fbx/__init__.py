@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 4, 0), "blender": (4, 2, 0),
+           "version": (0, 5, 0), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -397,7 +397,7 @@ class Generate(bpy.types.Operator):
                     except Exception as exc: warnings.append("Rig failed: "+str(exc))
             if c["automatic"]:
                 if not self._landmarks and rigged:
-                    warnings.append("Pose not verified; approximate template rig")
+                    warnings.append("Pose not verified; mesh-fitted rig is approximate")
                 if not self._landmarks and not rigged:
                     warnings.append("Pose not verified; human confirmed by user")
                 self._scene.image2fbx.stage=4
@@ -468,10 +468,48 @@ class Rig(bpy.types.Operator):
                 raise ValueError("Confirm this is a human before rigging an external mesh")
             landmarks=json.loads(obj.get("pose_json","[]"))
             human.rig(context,obj,landmarks)
-            self.report({"WARNING"},"Approximate rig; inspect bone placement and weights")
+            self.report({"WARNING"},"Mesh-fitted rig; inspect bone placement and weights")
         except Exception as exc:
             self.report({"ERROR"},str(exc)); return {"CANCELLED"}
         return {"FINISHED"}
+
+class EditAlignment(bpy.types.Operator):
+    bl_idname="image2fbx.edit_alignment"
+    bl_label="Edit Bone Alignment"
+    bl_description="Show a single selected character's bones in Edit Mode"
+    def execute(self,context):
+        try:
+            if context.mode!="OBJECT": raise ValueError("Switch to Object Mode first")
+            arm,meshes=human.selected_rig(context)
+            human.select_only(context,[arm])
+            arm.show_in_front=True
+            arm.data.display_type="OCTAHEDRAL"
+            bpy.ops.object.mode_set(mode="EDIT")
+            self.report({"INFO"},"Adjust joints, then return to Object Mode and recalculate weights")
+        except Exception as exc:
+            self.report({"ERROR"},str(exc))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class RebindWeights(bpy.types.Operator):
+    bl_idname="image2fbx.rebind_weights"
+    bl_label="Recalculate Skin Weights"
+    bl_description="Replace deform bone weights using the current edited skeleton"
+    bl_options={"REGISTER","UNDO"}
+    def execute(self,context):
+        try:
+            if context.mode!="OBJECT": raise ValueError("Return to Object Mode first")
+            arm,meshes=human.selected_rig(context)
+            for mesh in meshes:
+                human.skin_weights(mesh,arm)
+            human.select_only(context,meshes+[arm])
+            self.report({"INFO"},"Weights recalculated. Inspect deformation in Pose Mode.")
+        except Exception as exc:
+            self.report({"ERROR"},str(exc))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
 
 class Export(bpy.types.Operator):
     bl_idname="image2fbx.export"
@@ -528,7 +566,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.4.0")
+        header.label(text="v0.5.0")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -584,7 +622,7 @@ class Panel(bpy.types.Panel):
                 if s.stage==0: status.label(text="Splitting reference sheet",icon="IMAGE_DATA")
             for step,label in [(1,"Pose detection"),(2,"3D reconstruction"),(3,"Mesh, textures & rig"),(4,"FBX export")]:
                 if step==1 and s.pose_state in {"SKIPPED","FALLBACK"}:
-                    status.label(text="Pose: template fallback",icon="INFO")
+                    status.label(text="Pose: mesh fitting fallback",icon="INFO")
                 else:
                     status.label(text=label,icon="CHECKMARK" if s.stage>step else ("TIME" if s.stage==step else "RADIOBUT_OFF"))
             wrap_label(status,s.status,width)
@@ -616,7 +654,9 @@ class Panel(bpy.types.Panel):
         tools=result.column(align=True)
         tools.enabled=not s.busy and context.mode=="OBJECT"
         tools.operator("image2fbx.orient",icon="ORIENTATION_GLOBAL")
-        tools.operator("image2fbx.rig",text="Create Humanoid Rig",icon="ARMATURE_DATA")
+        tools.operator("image2fbx.rig",text="Create Fitted Humanoid Rig",icon="ARMATURE_DATA")
+        tools.operator("image2fbx.edit_alignment",icon="EDITMODE_HLT")
+        tools.operator("image2fbx.rebind_weights",icon="MOD_VERTEX_WEIGHT")
         tools.operator("image2fbx.export",text="Export Selected FBX",icon="EXPORT")
         layout.prop(s,"advanced",toggle=True,icon="TRIA_DOWN" if s.advanced else "TRIA_RIGHT")
         if s.advanced:
@@ -633,7 +673,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,SelectSource,Generate,Orient,Rig,Export,OpenOutput,Panel)
+classes=(Settings,SelectSource,Generate,Orient,Rig,EditAlignment,RebindWeights,Export,OpenOutput,Panel)
 def register():
     global _previews
     _previews=bpy.utils.previews.new()

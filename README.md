@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.4.0
+# Image to Model FBX — Human Character Edition 0.5.0
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,11 +20,11 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.4.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.5.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings.
 
-The Creation Studio panel offers an image preview, Fast (64/512), Balanced (128/1024, default) and Detail (256/2048) quality presets, texture/rig/ground/smoothing controls, processing stages, regeneration and result tools. Detail takes longer on Intel CPU. The generation workflow detects a pose when MediaPipe is installed, reconstructs at your selected quality, applies orientation (default OBJ forward X, up Z), applies enabled ground/smoothing options, attempts experimental rigging if enabled, and automatically saves a uniquely named FBX under `~/Documents/Image2Human FBX`. Existing FBX files are not overwritten. Click Open FBX folder to locate the result. If the rig fails, a mesh-only FBX may still be saved with a warning; inspect the status. Choosing a human image explicitly confirms it is human; a failed or unavailable pose detector falls back to an approximate template rig with a warning, not a verified pose. Do not use this mode for nonhuman objects. Esc cancels reconstruction.
+The Creation Studio panel offers an image preview, Fast (64/512), Balanced (128/1024, default) and Detail (256/2048) quality presets, texture/rig/ground/smoothing controls, processing stages, regeneration and result tools. Detail takes longer on Intel CPU. The generation workflow detects a pose when MediaPipe is installed, reconstructs at your selected quality, applies orientation (default OBJ forward X, up Z), applies enabled ground/smoothing options, attempts experimental rigging if enabled, and automatically saves a uniquely named FBX under `~/Documents/Image2Human FBX`. Existing FBX files are not overwritten. Click Open FBX folder to locate the result. If the rig fails, a mesh-only FBX may still be saved with a warning; inspect the status. Choosing a human image explicitly confirms it is human; a failed or unavailable pose detector falls back to an approximate mesh-fitted rig with a warning, not a verified pose. Do not use this mode for nonhuman objects. Esc cancels reconstruction.
 
 ## Four-character reference sheets
 
@@ -35,6 +35,14 @@ Crop controls are percentages of the original image. Outer margins are left, top
 ## Advanced mode
 
 Advanced exposes engine paths, pose Python, explicit human confirmation, source axes, XYZ rotation, height and custom resolution/texture/rig settings. Source axes, rotation and height also apply to the automatic workflow. Custom Generate produces a mesh without automatic FBX export; the GENERATE Model button always exports. For manual generation, inspect the character before applying orientation and rigging, then click Export human FBX. Use a single front-facing human with separate limbs and a simple background. Source coordinates describe x back, y right, z up; tested Blender OBJ import maps selected forward to +Y. Correct any remaining orientation before rigging. Height 0 preserves scale. Nonzero height normalizes height in Blender units. Smoothing does not retopologize the model. The exporter includes the associated armature and packed textures, and does not bake animation. If an external mesh is imported, explicitly confirm it is human before rigging/export.
+
+## Anatomical rig fitting and alignment
+
+v0.5.0 estimates 21 deform bones, including pelvis, lower spine, chest, neck, head, bilateral clavicles, upper arms, forearms, hands, thighs, shins, feet and toes. Pose landmarks guide placement when available. When pose detection fails, a mesh silhouette estimates neck/crotch levels and limb centers for front-facing upright characters. Front/back ray intersections refine joint depth instead of placing every joint on a single plane. Bone chains connect where joints coincide, left/right bone colors distinguish sides, and normalized proximity skin weights penalize cross-body assignment.
+
+Generate with Humanoid rig enabled for the new fitter. Previously generated rigs are not silently changed. Select one character mesh or armature, click **Edit Bone Alignment**, inspect from front and side views, and move the joints in armature Edit Mode. Return to Object Mode and click **Recalculate Skin Weights** to explicitly replace the existing deform weights from the edited joints (unrelated groups are retained). Inspect deformation in Pose Mode before exporting the selected FBX again. For an older rig, regenerate from its source image to obtain the new 21-bone skeleton.
+
+Mesh fitting remains heuristic: loose hair, clothing, touching limbs, side/back views, fused geometry and truncated references can mislead it. This is not a validated anatomical model, IK rig, finger/face rig, or production skinning system. The synthetic stylized humanoid regression checks neck/limb position, forward toes, hierarchy and weight normalization; real character accuracy needs manual inspection.
 
 ## Model choices and limitations
 
@@ -52,8 +60,10 @@ bash -n scripts/setup_macos_intel.sh scripts/setup_pose_macos_intel.sh
 blender -b --factory-startup --python-exit-code 1 --python tests/blender_smoke.py
 ```
 
-The smoke test uses synthetic mesh geometry to check registration, import axes, height/ground alignment, UV texture packing, pose/template joint mapping, 17-bone armature, normalized weights, FBX export and re-import. Actual MediaPipe detection, TripoSR subprocess integration, character quality and Blender 4.5 Intel macOS still require local end-to-end testing.
+The smoke test uses synthetic mesh geometry to check registration, import axes, height/ground alignment, UV texture packing, pose/template joint mapping, 21-bone armature, normalized weights, FBX export and re-import. Actual MediaPipe detection, TripoSR subprocess integration, character quality and Blender 4.5 Intel macOS still require local end-to-end testing.
 
 The Studio panel contract test checks registration, icon names, quality defaults, and draw branches using Blender without a display: `blender -b --factory-startup --python-exit-code 1 --python tests/test_studio_panel.py`. The visual layout and actual reconstruction still require testing in the Blender UI.
 
 Sheet crop regression: `python tests/test_sheet_worker.py` (Pillow required). The fixture-engine integration test in `tests/test_creation_pipeline.py` verifies four separate rigged FBX exports and a nonoverlapping 2×2 scene arrangement. It does not measure real AI reconstruction quality.
+
+Rig fitting regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_rig_fit.py`.
