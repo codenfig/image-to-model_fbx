@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 3, 1), "blender": (4, 2, 0),
+           "version": (0, 4, 0), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -59,6 +59,15 @@ class Settings(bpy.types.PropertyGroup):
     height: bpy.props.FloatProperty(name="Height (0 = preserve)", min=0, max=10, default=0)
     smoothing: bpy.props.IntProperty(name="Gentle smoothing iterations", min=0, max=5, default=1)
     auto_rig: bpy.props.BoolProperty(name="Experimental auto-rig", default=False)
+    input_mode: bpy.props.EnumProperty(name="Input", items=[
+        ("SINGLE","Single human","One full-body reference"),
+        ("SHEET","4-character sheet","Split a 2 by 2 grid into four independent humans"),
+    ],default="SINGLE")
+    sheet_margins: bpy.props.FloatVectorProperty(name="Outer margins L,T,R,B (%)", size=4, min=0,max=40,default=(0,0,0,0))
+    sheet_gaps: bpy.props.FloatVectorProperty(name="Center gaps X,Y (%)",size=2,min=0,max=30,default=(0,0))
+    batch_total: bpy.props.IntProperty(default=1,options={"SKIP_SAVE"})
+    batch_done: bpy.props.IntProperty(default=0,options={"SKIP_SAVE"})
+    batch_files: bpy.props.StringProperty(default="",options={"SKIP_SAVE"})
     quality: bpy.props.EnumProperty(name="Quality", items=[
         ("FAST","Fast","64 mesh / 512 texture"),
         ("BALANCED","Balanced","128 mesh / 1024 texture"),
@@ -144,6 +153,8 @@ class SelectSource(bpy.types.Operator):
         load_source_preview(image)
         s.image=str(image)
         s.last_fbx=""
+        s.batch_files=""
+        s.batch_done=0
         s.result_warning=""
         s.stage=0
         s.pose_state="PENDING"
@@ -224,14 +235,21 @@ class Generate(bpy.types.Operator):
         if not (s.pose_python and pose_python.is_file()) and not manual:
             self.report({"ERROR"}, "Configure Pose Python or explicitly confirm a human")
             return {"CANCELLED"}
+        if s.input_mode=="SHEET" and not self.automatic:
+            self.report({"ERROR"},"Use GENERATE Model for character sheets")
+            return {"CANCELLED"}
         self._scene=context.scene
         resolution, texres = QUALITY[s.quality] if self.automatic else (s.resolution,s.texture_resolution)
         self._config = dict(image=image,python=python,engine=engine,pose_python=pose_python,
                             manual=manual,resolution=resolution,baked=s.texture,texres=texres,
                             forward=forward,up=up,rotation=tuple(s.rotation),
                             ground=s.ground,height=s.height,smoothing=s.smoothing,
-                            auto_rig=s.creation_rig if self.automatic else s.auto_rig, automatic=self.automatic)
+                            auto_rig=s.creation_rig if self.automatic else s.auto_rig, automatic=self.automatic,
+                            has_pose=bool(s.pose_python and pose_python.is_file()), sheet=s.input_mode=="SHEET")
         s.last_fbx=""
+        s.batch_files=""
+        s.batch_done=0
+        s.batch_total=4 if self._config["sheet"] else 1
         s.result_warning=""
         s.job_state="RUNNING"
         s.started_at=time.monotonic()
@@ -241,19 +259,43 @@ class Generate(bpy.types.Operator):
         s.busy=True
         try:
             self._temp=tempfile.TemporaryDirectory(prefix="image2human_")
-            self._output=Path(self._temp.name)
-            self._log=open(self._output/"engine.log","w+")
-            if s.pose_python and pose_python.is_file():
-                self.start("Detecting full-body pose", [str(pose_python),str(Path(__file__).with_name("pose_worker.py")),str(image),str(self._output/"pose.json")],self._output)
-                self._stage="pose"
+            self._root=Path(self._temp.name)
+            self._log=open(self._root/"engine.log","w+")
+            self._source=image
+            self._groups=[]
+            self._warnings=[]
+            self._files=[]
+            self._index=0
+            self._jobs=[image]
+            if self._config["sheet"]:
+                self._stage="split"
+                s.stage=0
+                self.start("Splitting image sheet", [str(python),str(Path(__file__).with_name("sheet_worker.py")),
+                           str(image),str(self._root/"tiles"),"--margins",*[str(v) for v in s.sheet_margins],
+                           "--gaps",*[str(v) for v in s.sheet_gaps]],engine)
             else:
-                s.pose_state="SKIPPED"
-                self.start_reconstruction()
+                self.start_character()
             self._timer=context.window_manager.event_timer_add(.5,window=context.window)
             context.window_manager.modal_handler_add(self)
             return {"RUNNING_MODAL"}
         except Exception as exc:
             return self.fail(context,exc)
+
+    def start_character(self):
+        c=self._config
+        c["image"]=self._jobs[self._index]
+        self._output=self._root/f"job_{self._index}"
+        self._output.mkdir()
+        self._landmarks=[]
+        s=self._scene.image2fbx
+        s.stage=1
+        s.pose_state="PENDING"
+        if c["has_pose"]:
+            self.start("Detecting full-body pose",[str(c["pose_python"]),str(Path(__file__).with_name("pose_worker.py")),str(c["image"]),str(self._output/"pose.json")],self._output)
+            self._stage="pose"
+        else:
+            s.pose_state="SKIPPED"
+            self.start_reconstruction()
 
     def start(self,status,args,cwd):
         self._scene.image2fbx.status=status
@@ -302,6 +344,14 @@ class Generate(bpy.types.Operator):
         try:
             if context.scene != self._scene:
                 raise RuntimeError("Return to the original scene and restart")
+            if self._stage=="split":
+                files=[self._root/"tiles"/("character_"+label+".png") for label in "ABCD"]
+                if self._process.returncode or not all(f.is_file() for f in files):
+                    self._log.seek(0)
+                    raise RuntimeError(self._log.read()[-1000:] or "Could not split character sheet")
+                self._jobs=files
+                self.start_character()
+                return {"RUNNING_MODAL"}
             if self._stage=="pose":
                 file=self._output/"pose.json"
                 result=json.loads(file.read_text()) if self._process.returncode==0 and file.is_file() else {}
@@ -352,15 +402,35 @@ class Generate(bpy.types.Operator):
                     warnings.append("Pose not verified; human confirmed by user")
                 self._scene.image2fbx.stage=4
                 self._scene.image2fbx.status="Saving FBX"
-                dest=workflow.output_path(c["image"])
+                target=self._source.with_name(self._source.stem+"_"+("ABCD"[self._index])+".png") if c["sheet"] else c["image"]
+                if c["sheet"]:
+                    for n,obj in enumerate(objects):
+                        obj.name=f"Character {'ABCD'[self._index]}"+(f" Part {n+1}" if len(objects)>1 else "")
+                        if obj.parent and obj.parent.type=="ARMATURE":
+                            obj.parent.name=f"Character {'ABCD'[self._index]} Rig"
+                dest=workflow.output_path(target)
                 human.select_only(context,objects)
                 result=bpy.ops.image2fbx.export(filepath=str(dest))
                 if result != {"FINISHED"} or not dest.is_file() or dest.stat().st_size == 0:
                     raise RuntimeError("Character imported, but automatic FBX export failed. Use Advanced to export manually.")
                 self._scene.image2fbx.last_fbx=str(dest)
+                self._files.append(str(dest))
+                self._scene.image2fbx.batch_files=json.dumps(self._files)
+                self._scene.image2fbx.batch_done=len(self._files)
                 self._scene.image2fbx.status="FBX saved: "+dest.name+(" | "+"; ".join(warnings) if warnings else "")
             else:
                 self._scene.image2fbx.status="Generated human"+(" | "+"; ".join(warnings) if warnings else "")
+            if c["sheet"]:
+                self._groups.append(objects)
+                human.arrange_sheet(context,self._groups)
+                self._warnings.extend(f"Character {'ABCD'[self._index]}: {w}" for w in warnings)
+                self._index+=1
+                if self._index<len(self._jobs):
+                    self.start_character()
+                    return {"RUNNING_MODAL"}
+                human.select_only(context,[obj for group in self._groups for obj in group])
+                warnings=self._warnings
+                self._scene.image2fbx.status=f"{len(self._files)}/4 characters exported"
             self._scene.image2fbx.result_warning="; ".join(warnings)
             self._scene.image2fbx.job_state="WARNING" if warnings else "DONE"
             self._scene.image2fbx.stage=5
@@ -458,9 +528,16 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.3.1")
+        header.label(text="v0.4.0")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
+        mode=source.column()
+        mode.enabled=not s.busy
+        mode.prop(s,"input_mode",expand=True)
+        if s.input_mode=="SHEET":
+            wrap_label(mode,"One human in each quadrant: A top left, B top right, C bottom left, D bottom right.",width)
+            mode.prop(s,"sheet_margins")
+            mode.prop(s,"sheet_gaps")
         has_image=valid_source(s.image)
         if has_image:
             if _previews is not None and _preview_path==str(path(s.image)) and "source" in _previews:
@@ -492,7 +569,7 @@ class Panel(bpy.types.Panel):
             actions.enabled=not s.busy and context.mode=="OBJECT"
             row=actions.row()
             row.scale_y=2.0
-            op=row.operator("image2fbx.generate",text="GENERATE Model",icon="PLAY")
+            op=row.operator("image2fbx.generate",text="GENERATE 4 Models" if s.input_mode=="SHEET" else "GENERATE Model",icon="PLAY")
             op.automatic=True
             op.reuse_source=True
             if context.mode!="OBJECT":
@@ -502,6 +579,9 @@ class Panel(bpy.types.Panel):
         if s.busy:
             elapsed=max(0,int(time.monotonic()-s.started_at))
             status.label(text=f"Running • {elapsed//60}m {elapsed%60:02d}s")
+            if s.batch_total>1:
+                status.label(text=f"{s.batch_done}/{s.batch_total} exported")
+                if s.stage==0: status.label(text="Splitting reference sheet",icon="IMAGE_DATA")
             for step,label in [(1,"Pose detection"),(2,"3D reconstruction"),(3,"Mesh, textures & rig"),(4,"FBX export")]:
                 if step==1 and s.pose_state in {"SKIPPED","FALLBACK"}:
                     status.label(text="Pose: template fallback",icon="INFO")
@@ -510,7 +590,7 @@ class Panel(bpy.types.Panel):
             wrap_label(status,s.status,width)
             status.label(text="Esc to cancel",icon="X")
         elif s.job_state in {"DONE","WARNING"}:
-            status.label(text="Export complete" if s.last_fbx else "Character created",icon="CHECKMARK")
+            status.label(text=f"{s.batch_done}/{s.batch_total} exported" if s.batch_total>1 else ("Export complete" if s.last_fbx else "Character created"),icon="CHECKMARK")
             if s.result_warning:
                 wrap_label(status,s.result_warning,width,icon="ERROR")
         elif s.job_state in {"ERROR","CANCELLED"}:
@@ -521,7 +601,11 @@ class Panel(bpy.types.Panel):
             status.label(text="Ready • Local CPU",icon="CHECKMARK")
         result=layout.box()
         result.label(text="Output & character tools",icon="FILE_3D")
-        if s.last_fbx:
+        if s.batch_total>1 and s.batch_done:
+            result.label(text=f"{s.batch_done} individual FBX files",icon="CHECKMARK")
+            for saved in json.loads(s.batch_files or "[]"):
+                wrap_label(result,Path(saved).name,width,icon="FILE_TICK")
+        elif s.last_fbx:
             f=Path(s.last_fbx)
             wrap_label(result,f.name,width,icon="FILE_TICK")
             try:
@@ -547,7 +631,7 @@ class Panel(bpy.types.Panel):
             col.label(text="Custom generation")
             for name in ("resolution","texture_resolution","auto_rig"):
                 col.prop(s,name)
-            col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
+            if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
 classes=(Settings,SelectSource,Generate,Orient,Rig,Export,OpenOutput,Panel)
 def register():

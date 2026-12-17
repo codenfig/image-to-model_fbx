@@ -129,6 +129,31 @@ try:
         assert "--bake-texture" not in args
         mesh=bpy.context.selected_objects[0]
         assert mesh.type=="MESH" and not any(m.type=="ARMATURE" for m in mesh.modifiers)
+        # Four image tiles are processed and exported independently.
+        settings.input_mode="SHEET"
+        settings.creation_rig=True
+        settings.texture=True
+        before=set(bpy.data.objects)
+        batch=Job();batch.reuse_source=True;batch.filepath=""
+        assert batch.invoke(ctx,None)=={"RUNNING_MODAL"}
+        deadline=time.monotonic()+40
+        while time.monotonic()<deadline:
+            result=batch.modal(ctx,SimpleNamespace(type="TIMER"))
+            if result in ({"FINISHED"},{"CANCELLED"}): break
+            time.sleep(.05)
+        else: raise AssertionError("Batch fixture timed out")
+        assert result=={"FINISHED"},settings.status
+        assert settings.batch_total==4 and settings.batch_done==4
+        paths=[Path(f) for f in json.loads(settings.batch_files)]
+        assert len(set(paths))==4 and all(p.is_file() and p.stat().st_size for p in paths)
+        assert [p.stem for p in paths]==[f"human_{c}_character" for c in "ABCD"]
+        created=[o for o in bpy.data.objects if o not in before and o.type=="MESH"]
+        assert len(created)==4
+        assert len({o.parent for o in created if o.parent and o.parent.type=="ARMATURE"})==4
+        centers=[(addon.human.bounds([o])[0]+addon.human.bounds([o])[1])/2 for o in created]
+        assert len({(round(v.x,2),round(v.y,2)) for v in centers})==4
+        assert len(bpy.context.selected_objects)==4
+        settings.input_mode="SINGLE"
         # Cancel a running local process and verify the job is released.
         (engine/"run.py").write_text("import time; time.sleep(60)\n")
         cancelled=Job(); cancelled.filepath=str(source)

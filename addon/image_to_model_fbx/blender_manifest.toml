@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "image_to_model_fbx"
-version = "0.3.1"
+version = "0.4.0"
 name = "Image to Model FBX: Human Edition"
 tagline = "Reconstruct and rig human characters with local AI"
 maintainer = "codenfig"

@@ -143,3 +143,27 @@ def rig(context, obj, landmarks):
     matrix=obj.matrix_world.copy(); obj.parent=arm; obj.matrix_world=matrix
     mod=obj.modifiers.new('Humanoid deformation','ARMATURE'); mod.object=arm
     select_only(context,[obj,arm]); return arm
+
+
+def arrange_sheet(context, groups):
+    """Space completed characters on the ground without moving unrelated objects.
+
+    Export each character before applying the scene-only lineup.
+    """
+    if not groups:
+        return
+    context.view_layer.update()
+    all_bounds=[bounds(g) for g in groups]
+    max_width=max(hi.x-lo.x for lo,hi in all_bounds)
+    max_depth=max(hi.y-lo.y for lo,hi in all_bounds)
+    max_height=max(hi.z-lo.z for lo,hi in all_bounds)
+    spacing_x=max(max_width*1.35,max_height*.75,.1)
+    spacing_y=max(max_depth*1.35,max_height*.55,.1)
+    for i,(group,(lo,hi)) in enumerate(zip(groups,all_bounds)):
+        target_x=(i%2-.5)*spacing_x
+        target_y=(.5-i//2)*spacing_y
+        delta=Vector((target_x-(lo.x+hi.x)/2,target_y-(lo.y+hi.y)/2,0))
+        roots={obj.parent if obj.parent and obj.parent.type=="ARMATURE" else obj for obj in group}
+        for obj in roots:
+            obj.location += delta
+    context.view_layer.update()

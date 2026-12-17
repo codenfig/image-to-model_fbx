@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.3.1
+# Image to Model FBX — Human Character Edition 0.4.0
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,11 +20,17 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.3.1.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.4.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings.
 
 The Creation Studio panel offers an image preview, Fast (64/512), Balanced (128/1024, default) and Detail (256/2048) quality presets, texture/rig/ground/smoothing controls, processing stages, regeneration and result tools. Detail takes longer on Intel CPU. The generation workflow detects a pose when MediaPipe is installed, reconstructs at your selected quality, applies orientation (default OBJ forward X, up Z), applies enabled ground/smoothing options, attempts experimental rigging if enabled, and automatically saves a uniquely named FBX under `~/Documents/Image2Human FBX`. Existing FBX files are not overwritten. Click Open FBX folder to locate the result. If the rig fails, a mesh-only FBX may still be saved with a warning; inspect the status. Choosing a human image explicitly confirms it is human; a failed or unavailable pose detector falls back to an approximate template rig with a warning, not a verified pose. Do not use this mode for nonhuman objects. Esc cancels reconstruction.
+
+## Four-character reference sheets
+
+Choose **4-character sheet** before clicking **Add Image**, then select a 2×2 contact sheet with one full-body human per quadrant. **GENERATE 4 Models** crops the sheet in row-major order (A: upper left, B: upper right, C: lower left, D: lower right). Each crop gets its own pose detection, CPU reconstruction, mesh, texture and optional armature. It exports four individually named FBX files (e.g. `sheet_A_character.fbx`) and arranges the imported characters in a 2×2 ground-plane lineup. Output FBXs are exported before scene-only lineup positioning, so each character is independently centered if ground alignment is enabled. Existing scene objects and exports are not replaced.
+
+Crop controls are percentages of the original image. Outer margins are left, top, right and bottom; center gaps are horizontal and vertical full separator widths. For the example 1460×1498 reference screenshot with white outer margins and caption row, approximate starting values are L/T/R/B = 10/1.2/16.6/0.7 and X/Y gaps = 1.1/4.3. Use a clean sheet with complete characters, and adjust these values to avoid clipping or including text. This is a grid crop, not automatic multi-person segmentation. The TripoSR environment already includes Pillow, used by the crop worker. Each character is processed sequentially to reduce peak resource use; four images will take longer than one. If a task fails or is cancelled, completed FBXs remain available. Single-human mode is unchanged.
 
 ## Advanced mode
 
@@ -49,3 +55,5 @@ blender -b --factory-startup --python-exit-code 1 --python tests/blender_smoke.p
 The smoke test uses synthetic mesh geometry to check registration, import axes, height/ground alignment, UV texture packing, pose/template joint mapping, 17-bone armature, normalized weights, FBX export and re-import. Actual MediaPipe detection, TripoSR subprocess integration, character quality and Blender 4.5 Intel macOS still require local end-to-end testing.
 
 The Studio panel contract test checks registration, icon names, quality defaults, and draw branches using Blender without a display: `blender -b --factory-startup --python-exit-code 1 --python tests/test_studio_panel.py`. The visual layout and actual reconstruction still require testing in the Blender UI.
+
+Sheet crop regression: `python tests/test_sheet_worker.py` (Pillow required). The fixture-engine integration test in `tests/test_creation_pipeline.py` verifies four separate rigged FBX exports and a nonoverlapping 2×2 scene arrangement. It does not measure real AI reconstruction quality.
