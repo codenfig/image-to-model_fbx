@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 5, 0), "blender": (4, 2, 0),
+           "version": (0, 6, 0), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -57,7 +57,7 @@ class Settings(bpy.types.PropertyGroup):
     rotation: bpy.props.FloatVectorProperty(name="Correction XYZ (degrees)", size=3, default=(0,0,0))
     ground: bpy.props.BoolProperty(name="Center on ground", default=True)
     height: bpy.props.FloatProperty(name="Height (0 = preserve)", min=0, max=10, default=0)
-    smoothing: bpy.props.IntProperty(name="Gentle smoothing iterations", min=0, max=5, default=1)
+    smoothing: bpy.props.IntProperty(name="Surface polish", description="UV-safe surface smoothing without changing mesh topology", min=0, max=5, default=3)
     auto_rig: bpy.props.BoolProperty(name="Experimental auto-rig", default=False)
     input_mode: bpy.props.EnumProperty(name="Input", items=[
         ("SINGLE","Single human","One full-body reference"),
@@ -73,7 +73,7 @@ class Settings(bpy.types.PropertyGroup):
         ("BALANCED","Balanced","128 mesh / 1024 texture"),
         ("DETAIL","Detail","256 mesh / 2048 texture; slower on CPU"),
     ], default="BALANCED")
-    creation_rig: bpy.props.BoolProperty(name="Humanoid rig", default=True, description="Generate an experimental skeleton and skin weights")
+    creation_rig: bpy.props.BoolProperty(name="Humanoid rig", default=True, description="Generate fitted body bones, skin weights and calibrated IK controls")
     stage: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
     job_state: bpy.props.StringProperty(default="IDLE", options={"SKIP_SAVE"})
     pose_state: bpy.props.StringProperty(default="PENDING", options={"SKIP_SAVE"})
@@ -392,8 +392,10 @@ class Generate(bpy.types.Operator):
                 if len(objects)!=1: warnings.append("Join mesh parts before rigging")
                 else:
                     try:
-                        human.rig(context,objects[0],self._landmarks)
+                        arm=human.rig(context,objects[0],self._landmarks)
                         rigged=True
+                        if arm.get("image2human_ik_active",0)<4:
+                            warnings.append("Some limb IK unavailable; use FK for those limbs")
                     except Exception as exc: warnings.append("Rig failed: "+str(exc))
             if c["automatic"]:
                 if not self._landmarks and rigged:
@@ -495,12 +497,15 @@ class EditAlignment(bpy.types.Operator):
 class RebindWeights(bpy.types.Operator):
     bl_idname="image2fbx.rebind_weights"
     bl_label="Recalculate Skin Weights"
-    bl_description="Replace deform bone weights using the current edited skeleton"
+    bl_description="Refit IK controls and replace deform weights after rest-bone edits; review existing poses"
     bl_options={"REGISTER","UNDO"}
     def execute(self,context):
         try:
             if context.mode!="OBJECT": raise ValueError("Return to Object Mode first")
             arm,meshes=human.selected_rig(context)
+            human.select_only(context,[arm])
+            if "CTRL_root" in arm.data.bones:
+                human.controls.refresh(context,arm)
             for mesh in meshes:
                 human.skin_weights(mesh,arm)
             human.select_only(context,meshes+[arm])
@@ -509,6 +514,42 @@ class RebindWeights(bpy.types.Operator):
             self.report({"ERROR"},str(exc))
             return {"CANCELLED"}
         return {"FINISHED"}
+
+
+class PoseControls(bpy.types.Operator):
+    bl_idname="image2fbx.pose_controls"
+    bl_label="Pose Character"
+    bl_description="Select the fitted armature and enter Pose Mode to use the hand, foot and root controls"
+    def execute(self,context):
+        try:
+            arm,_=human.selected_rig(context)
+            human.select_only(context,[arm])
+            bpy.ops.object.mode_set(mode="POSE")
+            bpy.ops.pose.select_all(action="DESELECT")
+            self.report({"INFO"},"Move CTRL_hand / CTRL_foot, or pose deform bones for FK limbs")
+            return {"FINISHED"}
+        except Exception as exc:
+            self.report({"ERROR"},str(exc))
+            return {"CANCELLED"}
+
+
+class SaveRiggedBlend(bpy.types.Operator):
+    bl_idname="image2fbx.save_rigged_blend"
+    bl_label="Save Rigged Blender File"
+    bl_description="Save a copy of the full scene including native IK controls and packed textures"
+    check_existing: bpy.props.BoolProperty(default=True,options={"HIDDEN"})
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")
+    def invoke(self,context,event):
+        last=context.scene.image2fbx.last_fbx
+        self.filepath=str(Path(last).with_suffix(".blend")) if last else "character.blend"
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+    def execute(self,context):
+        try:
+            return bpy.ops.wm.save_as_mainfile(filepath=bpy.path.ensure_ext(self.filepath,".blend"),copy=True)
+        except Exception as exc:
+            self.report({"ERROR"},str(exc))
+            return {"CANCELLED"}
 
 
 class Export(bpy.types.Operator):
@@ -534,7 +575,7 @@ class Export(bpy.types.Operator):
             human.select_only(context,list(export_objects))
             bpy.ops.export_scene.fbx(filepath=bpy.path.ensure_ext(self.filepath,".fbx"),use_selection=True,
                                      object_types={"MESH","ARMATURE"},axis_forward="-Z",axis_up="Y",
-                                     path_mode="COPY",embed_textures=True,add_leaf_bones=False,bake_anim=False)
+                                     path_mode="COPY",embed_textures=True,add_leaf_bones=False,bake_anim=False,use_armature_deform_only=True)
         except Exception as exc:
             self.report({"ERROR"},str(exc));return {"CANCELLED"}
         finally:
@@ -566,7 +607,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.5.0")
+        header.label(text="v0.6.0")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -655,6 +696,8 @@ class Panel(bpy.types.Panel):
         tools.enabled=not s.busy and context.mode=="OBJECT"
         tools.operator("image2fbx.orient",icon="ORIENTATION_GLOBAL")
         tools.operator("image2fbx.rig",text="Create Fitted Humanoid Rig",icon="ARMATURE_DATA")
+        tools.operator("image2fbx.pose_controls",icon="POSE_HLT")
+        tools.operator("image2fbx.save_rigged_blend",icon="FILE_BLEND")
         tools.operator("image2fbx.edit_alignment",icon="EDITMODE_HLT")
         tools.operator("image2fbx.rebind_weights",icon="MOD_VERTEX_WEIGHT")
         tools.operator("image2fbx.export",text="Export Selected FBX",icon="EXPORT")
@@ -673,7 +716,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,SelectSource,Generate,Orient,Rig,EditAlignment,RebindWeights,Export,OpenOutput,Panel)
+classes=(Settings,SelectSource,Generate,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)
 def register():
     global _previews
     _previews=bpy.utils.previews.new()

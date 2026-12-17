@@ -35,7 +35,7 @@ try:
     human.orient(bpy.context,[mesh],(0,0,0),True,0)
     arm=human.rig(bpy.context,mesh,[])
     assert arm["image2human_fit"]=="Mesh silhouette"
-    assert len(arm.data.bones)==21
+    assert len([b for b in arm.data.bones if b.use_deform])==21 and len(arm.data.bones)==30
     bones=arm.data.bones
     lo,hi=human.bounds([mesh])
     # Head/neck should account for exaggerated head size, not standard 8-head anatomy.
@@ -50,6 +50,17 @@ try:
     assert all(b.length>0 for b in bones)
     assert bones["forearm.L"].use_connect and bones["shin.R"].use_connect
     assert all(abs(sum(g.weight for g in v.groups)-1)<1e-5 for v in mesh.data.vertices)
+    assert arm["image2human_ik_active"]==4, arm["image2human_ik_active"]
+    for b in bones:
+        if b.use_deform:
+            assert (arm.pose.bones[b.name].head-b.head_local).length<.03, b.name
+    ctrl=arm.pose.bones["CTRL_hand.L"]
+    old=arm.pose.bones["forearm.L"].tail.copy()
+    ctrl.location.z+=.05
+    bpy.context.view_layer.update()
+    assert (arm.pose.bones["forearm.L"].tail-old).length>.005
+    ctrl.location=(0,0,0)
+    bpy.context.view_layer.update()
     # Review and rebind after a manual edit.
     human.select_only(bpy.context,[mesh])
     assert bpy.ops.image2fbx.edit_alignment()=={"FINISHED"}

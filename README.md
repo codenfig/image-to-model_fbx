@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.5.0
+# Image to Model FBX — Human Character Edition 0.6.0
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,7 +20,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.5.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.6.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings.
 
@@ -38,11 +38,21 @@ Advanced exposes engine paths, pose Python, explicit human confirmation, source 
 
 ## Anatomical rig fitting and alignment
 
-v0.5.0 estimates 21 deform bones, including pelvis, lower spine, chest, neck, head, bilateral clavicles, upper arms, forearms, hands, thighs, shins, feet and toes. Pose landmarks guide placement when available. When pose detection fails, a mesh silhouette estimates neck/crotch levels and limb centers for front-facing upright characters. Front/back ray intersections refine joint depth instead of placing every joint on a single plane. Bone chains connect where joints coincide, left/right bone colors distinguish sides, and normalized proximity skin weights penalize cross-body assignment.
+v0.6.0 estimates 21 deform bones, including pelvis, lower spine, chest, neck, head, bilateral clavicles, upper arms, forearms, hands, thighs, shins, feet and toes. Pose landmarks guide placement when available. When pose detection fails, a mesh silhouette estimates neck/crotch levels and limb centers for front-facing upright characters. Front/back ray intersections refine joint depth instead of placing every joint on a single plane. Bone chains connect where joints coincide, left/right bone colors distinguish sides, and normalized proximity skin weights penalize cross-body assignment.
 
-Generate with Humanoid rig enabled for the new fitter. Previously generated rigs are not silently changed. Select one character mesh or armature, click **Edit Bone Alignment**, inspect from front and side views, and move the joints in armature Edit Mode. Return to Object Mode and click **Recalculate Skin Weights** to explicitly replace the existing deform weights from the edited joints (unrelated groups are retained). Inspect deformation in Pose Mode before exporting the selected FBX again. For an older rig, regenerate from its source image to obtain the new 21-bone skeleton.
+Generate with Humanoid rig enabled for the new fitter. Previously generated rigs are not silently changed. Select one character mesh or armature, click **Edit Bone Alignment**, inspect from front and side views, and move the joints in armature Edit Mode. Return to Object Mode and click **Recalculate Skin Weights** to explicitly replace the existing deform weights from the edited joints (unrelated groups are retained). Inspect deformation in Pose Mode before exporting the selected FBX again. For an older rig, regenerate from its source image to obtain the new IK-enabled skeleton.
 
-Mesh fitting remains heuristic: loose hair, clothing, touching limbs, side/back views, fused geometry and truncated references can mislead it. This is not a validated anatomical model, IK rig, finger/face rig, or production skinning system. The synthetic stylized humanoid regression checks neck/limb position, forward toes, hierarchy and weight normalization; real character accuracy needs manual inspection.
+Mesh fitting remains heuristic: loose hair, clothing, touching limbs, side/back views, fused geometry and truncated references can mislead it. This is not a validated anatomical model, finger/face rig, or production skinning system. The synthetic stylized humanoid regression checks neck/limb position, forward toes, hierarchy and weight normalization; real character accuracy needs manual inspection.
+
+## Smooth surface and automatic body IK (0.6.0)
+
+Surface polish defaults to three iterations on new settings. Smooth shading plus seam-aware, displacement-limited two-pass Taubin smoothing reduces small surface bumps without decimation, shrinking unboundedly, or replacing UVs and textures. True open boundaries are pinned. Set polish to 0 to keep the original vertex positions or use Detail for more reconstruction samples (slower on CPU). Existing saved smoothing settings are retained.
+
+The automatic rig contains **21 deform bones plus nine non-deforming controls**: root, two hands, two feet, two elbow poles and two knee poles. In Blender select one character and click **Pose Character**. In Pose Mode, move the hand or foot controls to drive the arms/legs, and move the elbow or knee poles to steer bending. Rotate the hand/foot controls for orientation; the root moves the whole character. Spine, neck, head, clavicles, and toes are posed directly. Volume-preserving skinning reduces joint collapse. IK is calibrated against the generated rest pose; a limb with an unsafe fit remains in FK and the workflow reports a warning. Review the fitted pose before animation.
+
+Select a single rig, Edit Bone Alignment, and Recalculate Skin Weights to refit controllers and regenerate weights from edited rest joints. This resets the control transforms; do this before creating animations. Save Rigged Blender File saves a copy of the whole scene with native controls and textures. Automatic FBX export retains the deform hierarchy and weights (including any necessary parent bone) but does not bake animation or transfer Blender IK constraints. Use the .blend file for the native IK workflow.
+
+No single-image method can guarantee missing anatomy, separated fingers, clean topology, facial expression controls, or correct hidden surfaces. These controls cover the body, not a full facial/finger animation rig.
 
 ## Model choices and limitations
 
@@ -60,10 +70,12 @@ bash -n scripts/setup_macos_intel.sh scripts/setup_pose_macos_intel.sh
 blender -b --factory-startup --python-exit-code 1 --python tests/blender_smoke.py
 ```
 
-The smoke test uses synthetic mesh geometry to check registration, import axes, height/ground alignment, UV texture packing, pose/template joint mapping, 21-bone armature, normalized weights, FBX export and re-import. Actual MediaPipe detection, TripoSR subprocess integration, character quality and Blender 4.5 Intel macOS still require local end-to-end testing.
+The smoke test uses synthetic mesh geometry to check registration, import axes, height/ground alignment, UV texture packing, pose/template joint mapping, 21 deform bones plus nine controls, normalized weights, FBX export and re-import. Actual MediaPipe detection, TripoSR subprocess integration, character quality and Blender 4.5 Intel macOS still require local end-to-end testing.
 
 The Studio panel contract test checks registration, icon names, quality defaults, and draw branches using Blender without a display: `blender -b --factory-startup --python-exit-code 1 --python tests/test_studio_panel.py`. The visual layout and actual reconstruction still require testing in the Blender UI.
 
 Sheet crop regression: `python tests/test_sheet_worker.py` (Pillow required). The fixture-engine integration test in `tests/test_creation_pipeline.py` verifies four separate rigged FBX exports and a nonoverlapping 2×2 scene arrangement. It does not measure real AI reconstruction quality.
 
 Rig fitting regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_rig_fit.py`.
+
+Surface polish regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_surface.py`. The rig regression also exercises hand IK motion, rest-pose alignment and editing/rebinding.

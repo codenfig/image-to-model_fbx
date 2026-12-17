@@ -3,6 +3,8 @@ import math
 import bpy
 from mathutils import Vector, Euler
 from .rig_fit import fit_joints
+from .surface import polish
+from . import controls
 
 
 def select_only(context, objects):
@@ -53,10 +55,7 @@ def refine(objects, smoothing):
     for obj in objects:
         for face in obj.data.polygons:
             face.use_smooth = True
-        if smoothing:
-            mod = obj.modifiers.new('Gentle surface smoothing (UVs retained)', 'SMOOTH')
-            mod.factor = 0.25
-            mod.iterations = smoothing
+        polish(obj.data,smoothing)
 
 
 def joint_positions(lo, hi, landmarks):
@@ -176,13 +175,15 @@ def rig(context, obj, landmarks):
             bone('shin.'+s,'knee.'+s,'ankle.'+s,'thigh.'+s)
             bone('foot.'+s,'ankle.'+s,'ball.'+s,'shin.'+s)
             bone('toe.'+s,'ball.'+s,'toe.'+s,'foot.'+s)
+        controls.create_edit_controls(data,max(hi.z-lo.z,1e-6))
     finally:
         bpy.ops.object.mode_set(mode='OBJECT')
-    for b in data.bones:
-        b.color.palette="THEME04" if b.name.endswith(".L") else "THEME01" if b.name.endswith(".R") else "THEME03"
+    controls.decorate(arm)
     skin_weights(obj,arm)
     matrix=obj.matrix_world.copy(); obj.parent=arm; obj.matrix_world=matrix
     mod=obj.modifiers.new('Humanoid deformation','ARMATURE'); mod.object=arm
+    mod.use_deform_preserve_volume=True
+    controls.setup_constraints(context,arm,max(hi.z-lo.z,1e-6))
     obj["image2human_fit"]=source
     select_only(context,[obj,arm]); return arm
 

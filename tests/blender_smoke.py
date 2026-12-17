@@ -42,13 +42,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert addon.materialize(obj,folder,True)
     assert any(n.type=="TEX_IMAGE" and n.image.packed_file for n in obj.data.materials[0].node_tree.nodes)
     arm=human.rig(bpy.context,obj,[])
-    assert len(arm.data.bones)==21
+    assert len([b for b in arm.data.bones if b.use_deform])==21 and len(arm.data.bones)==30
     assert all(abs(sum(g.weight for g in v.groups)-1)<1e-5 for v in obj.data.vertices)
+    assert bpy.ops.image2fbx.pose_controls()=={"FINISHED"}
+    bpy.ops.object.mode_set(mode="OBJECT")
+    blend=folder/"rigged.blend"
+    assert bpy.ops.image2fbx.save_rigged_blend(filepath=str(blend))=={"FINISHED"}
+    assert blend.stat().st_size>1000
     # Select only mesh; exporter must include its rig.
     human.select_only(bpy.context,[obj])
     dest=folder/"character.fbx"
     assert bpy.ops.image2fbx.export(filepath=str(dest))=={"FINISHED"}
     assert dest.stat().st_size>1000
+    arm_bones=[b.name for b in arm.data.bones if b.use_deform]
     bpy.ops.object.select_all(action="SELECT");bpy.ops.object.delete(use_global=False)
     # Remove the source texture and all loaded images to verify FBX embeds it.
     for img in list(bpy.data.images):
@@ -56,7 +62,10 @@ with tempfile.TemporaryDirectory() as tmp:
             bpy.data.images.remove(img)
     (folder/"texture.png").unlink()
     bpy.ops.import_scene.fbx(filepath=str(dest))
-    assert any(o.type=="ARMATURE" for o in bpy.context.scene.objects)
+    exported_arm=next(o for o in bpy.context.scene.objects if o.type=="ARMATURE")
+    assert all(name in exported_arm.data.bones for name in arm_bones)
+    assert "CTRL_elbow.L" not in exported_arm.data.bones
+    assert "CTRL_knee.R" not in exported_arm.data.bones
     assert any(o.type=="MESH" and o.data.uv_layers for o in bpy.context.scene.objects)
     assert any(n.type=="TEX_IMAGE" and n.image and n.image.has_data
                for o in bpy.context.scene.objects if o.type=="MESH"

@@ -30,7 +30,7 @@ icons={item.identifier for item in bpy.types.UILayout.bl_rna.functions["label"].
 addon.register()
 try:
     settings=bpy.context.scene.image2fbx
-    assert settings.quality=="BALANCED" and settings.creation_rig
+    assert settings.quality=="BALANCED" and settings.creation_rig and settings.smoothing==3
     assert addon.QUALITY["BALANCED"]==(128,"1024")
     panel=SimpleNamespace(layout=Layout())
     context=SimpleNamespace(scene=bpy.context.scene, region=SimpleNamespace(width=320), mode="OBJECT")
