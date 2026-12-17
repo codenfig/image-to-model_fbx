@@ -31,7 +31,7 @@ addon.register()
 try:
     settings=bpy.context.scene.image2fbx
     assert settings.quality=="BALANCED" and settings.creation_rig and settings.smoothing==3
-    assert settings.preview_material and settings.facing=="AUTO"
+    assert settings.preview_material and settings.facing=="AUTO" and abs(settings.face_detail-.8)<1e-6
     space=SimpleNamespace(shading=SimpleNamespace(type="SOLID"),overlay=SimpleNamespace(show_bones=True))
     area=SimpleNamespace(type="VIEW_3D",spaces=SimpleNamespace(active=space),tag_redraw=lambda:None)
     preview_ctx=SimpleNamespace(screen=SimpleNamespace(areas=[area]))

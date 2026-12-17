@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.6.2
+# Image to Model FBX — Human Character Edition 0.7.0
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,7 +20,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.6.2.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.7.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
 
@@ -69,6 +69,14 @@ Creation settings include **Facing direction**: Auto (default), Keep or Reverse.
 For an existing result select one mesh or its associated armature in Object Mode and click **Flip Facing 180°**. This turns the character and its rig together, preserves their relative transforms, and does not overwrite the old FBX. Export Selected FBX to a new file to keep the correction. If the original rig was fitted backward, regenerate with Reverse for better anatomical fitting. The shoe-depth heuristic may be unreliable for unusual shoes, occluded feet or non-frontal poses, so it is not a guarantee of facing direction.
 
 Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_facing.py`.
+
+## Reference-guided facial texture detail (0.7.0)
+
+With Bake texture enabled, **Facial detail** (default 0.8, range 0–1) blends visible facial colors from TripoSR's prepared reference image into the exported UV atlas. The CPU-only pass aligns the upper foreground/head bounds with the fitted head, projects onto front-visible surface texels, excludes occluded geometry and background, and fades around the head boundaries. It retains the original body and rear texture, geometry, UVs and rig, packs the enhanced PNG and embeds it in the FBX. It is skipped with a warning when the image or atlas is unavailable or the alignment is unsuitable. Set strength to zero if it creates doubled or misplaced features. A clear frontal image and corrected orientation are important.
+
+This is a reference texture projection, not facial geometry reconstruction, independent eyes, eyelids, facial animation, or guaranteed likeness. Eyes or wrinkles may be misaligned when the 3D geometry does not match the image. Use an original, sharp full-body input rather than a thumbnail; choose Detail and inspect via Textured Preview with the bones hidden. Existing FBX files are untouched: regenerate to apply the new texture. No new AI dependencies are required.
+
+Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_face_detail.py` (synthetic eyes, rear/body texture preservation, UV/geometry preservation, packed texture and FBX round trip).
 
 ## Model choices and limitations
 

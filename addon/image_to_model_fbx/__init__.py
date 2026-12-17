@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 6, 2), "blender": (4, 2, 0),
+           "version": (0, 7, 0), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -10,7 +10,7 @@ import textwrap
 from pathlib import Path
 import bpy
 import bpy.utils.previews
-from . import human, workflow
+from . import human, workflow, face_detail
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
@@ -51,6 +51,7 @@ class Settings(bpy.types.PropertyGroup):
     manual: bpy.props.BoolProperty(name="I confirm this is one human", description="Manual fallback for stylized humans when pose detection fails; not a detection result", default=False)
     resolution: bpy.props.IntProperty(name="Mesh resolution", default=128, min=64, max=256)
     texture: bpy.props.BoolProperty(name="Bake texture", default=True)
+    face_detail: bpy.props.FloatProperty(name="Facial detail",description="Blend the aligned front reference into the baked head texture; 0 disables",min=0,max=1,default=.8,subtype="FACTOR")
     preview_material: bpy.props.BoolProperty(name="Show textured result", default=True,description="Switch to Material Preview after successful generation")
     texture_resolution: bpy.props.EnumProperty(name="Texture size", items=[(str(n),str(n),"") for n in (512,1024,2048)], default="1024")
     facing: bpy.props.EnumProperty(name="Facing direction",items=[
@@ -278,7 +279,7 @@ class Generate(bpy.types.Operator):
         self._scene=context.scene
         resolution, texres = QUALITY[s.quality] if self.automatic else (s.resolution,s.texture_resolution)
         self._config = dict(image=image,python=python,engine=engine,pose_python=pose_python,
-                            manual=manual,resolution=resolution,baked=s.texture,texres=texres,
+                            manual=manual,resolution=resolution,baked=s.texture,texres=texres,face_detail=s.face_detail,
                             forward=forward,up=up,rotation=tuple(s.rotation),facing=s.facing,
                             ground=s.ground,height=s.height,smoothing=s.smoothing,
                             auto_rig=s.creation_rig if self.automatic else s.auto_rig, automatic=self.automatic,
@@ -432,6 +433,7 @@ class Generate(bpy.types.Operator):
                 warnings.append("Facing not verified; inspect front view or Flip Facing")
             if c["baked"] and not texture_ok: warnings.append("Baked texture/UV unavailable")
             rigged=False
+            arm=None
             if c["auto_rig"]:
                 if len(objects)!=1: warnings.append("Join mesh parts before rigging")
                 else:
@@ -441,6 +443,24 @@ class Generate(bpy.types.Operator):
                         if arm.get("image2human_ik_active",0)<4:
                             warnings.append("Some limb IK unavailable; use FK for those limbs")
                     except Exception as exc: warnings.append("Rig failed: "+str(exc))
+            if c["baked"] and texture_ok and c["face_detail"]>0 and len(objects)==1:
+                obj=objects[0]
+                try:
+                    if not (mesh.parent/"input.png").is_file():
+                        warnings.append("Facial detail skipped; prepared reference missing")
+                    else:
+                        self._scene.image2fbx.status="Enhancing front facial texture"
+                        if arm is not None:
+                            head_base=(arm.matrix_world @ arm.data.bones["head"].head_local).z
+                        else:
+                            lo,hi=human.bounds([obj])
+                            joints,_=human.fit_joints(obj,lo,hi,self._landmarks,human.joint_positions(lo,hi,self._landmarks))
+                            head_base=joints.get("head_base",joints["neck"]).z
+                        count=face_detail.enhance(obj,mesh.parent,head_base,c["face_detail"])
+                        obj["image2human_face_texels"]=count
+                        if not count: warnings.append("Facial detail skipped; reference alignment not reliable")
+                except Exception as exc:
+                    warnings.append("Facial detail skipped: "+str(exc))
             if c["automatic"]:
                 if not self._landmarks and rigged:
                     warnings.append("Pose not verified; mesh-fitted rig is approximate")
@@ -691,7 +711,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.6.2")
+        header.label(text="v0.7.0")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -722,6 +742,8 @@ class Panel(bpy.types.Panel):
         res,tex=QUALITY[s.quality]
         col.label(text=f"Mesh {res} / Texture {tex}" if s.texture else f"Mesh {res} / Vertex colors")
         col.prop(s,"texture")
+        if s.texture:
+            col.prop(s,"face_detail",slider=True)
         col.prop(s,"preview_material")
         col.prop(s,"creation_rig")
         col.prop(s,"ground")
