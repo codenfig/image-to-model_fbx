@@ -1,16 +1,47 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 2, 1), "blender": (4, 2, 0),
+           "version": (0, 3, 0), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
 import subprocess
 import tempfile
+import time
+import textwrap
 from pathlib import Path
 import bpy
+import bpy.utils.previews
 from . import human, workflow
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
+
+QUALITY = {
+    "FAST": (64, "512"),
+    "BALANCED": (128, "1024"),
+    "DETAIL": (256, "2048"),
+}
+_previews = None
+_preview_path = None
+
+def load_source_preview(image):
+    global _preview_path
+    if _previews is None:
+        return
+    if _preview_path == str(image) and "source" in _previews:
+        return
+    _previews.clear()
+    _preview_path = str(image)
+    try:
+        _previews.load("source", str(image), "IMAGE")
+    except Exception:
+        pass
+
+def wrap_label(layout, text, width, icon=None):
+    for i, line in enumerate(textwrap.wrap(str(text), width=max(15,width), break_long_words=True)):
+        if i == 0 and icon:
+            layout.label(text=line, icon=icon)
+        else:
+            layout.label(text=line)
 
 class Settings(bpy.types.PropertyGroup):
     image: bpy.props.StringProperty(name="Full-body image", subtype="FILE_PATH")
@@ -28,6 +59,17 @@ class Settings(bpy.types.PropertyGroup):
     height: bpy.props.FloatProperty(name="Height (0 = preserve)", min=0, max=10, default=0)
     smoothing: bpy.props.IntProperty(name="Gentle smoothing iterations", min=0, max=5, default=1)
     auto_rig: bpy.props.BoolProperty(name="Experimental auto-rig", default=False)
+    quality: bpy.props.EnumProperty(name="Quality", items=[
+        ("FAST","Fast","64 mesh / 512 texture"),
+        ("BALANCED","Balanced","128 mesh / 1024 texture"),
+        ("DETAIL","Detail","256 mesh / 2048 texture; slower on CPU"),
+    ], default="BALANCED")
+    creation_rig: bpy.props.BoolProperty(name="Humanoid rig", default=True, description="Generate an experimental skeleton and skin weights")
+    stage: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
+    job_state: bpy.props.StringProperty(default="IDLE", options={"SKIP_SAVE"})
+    pose_state: bpy.props.StringProperty(default="PENDING", options={"SKIP_SAVE"})
+    started_at: bpy.props.FloatProperty(default=0, options={"SKIP_SAVE"})
+    result_warning: bpy.props.StringProperty(default="", options={"SKIP_SAVE"})
     advanced: bpy.props.BoolProperty(name="Advanced settings", default=False)
     last_fbx: bpy.props.StringProperty(name="Last saved FBX", default="", options={"SKIP_SAVE"})
     busy: bpy.props.BoolProperty(default=False, options={"SKIP_SAVE"})
@@ -73,6 +115,7 @@ class Generate(bpy.types.Operator):
     filepath: bpy.props.StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
     filter_glob: bpy.props.StringProperty(default="*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff", options={"HIDDEN"})
     automatic: bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})
+    reuse_source: bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
     _process = None
     _timer = None
     _log = None
@@ -83,6 +126,11 @@ class Generate(bpy.types.Operator):
             if context.scene.image2fbx.busy or context.mode != "OBJECT":
                 self.report({"ERROR"}, "Wait for the current job or switch to Object Mode")
                 return {"CANCELLED"}
+            if self.reuse_source:
+                self.filepath = context.scene.image2fbx.image
+                return self.execute(context)
+            if context.scene.image2fbx.image:
+                self.filepath = context.scene.image2fbx.image
             context.window_manager.fileselect_add(self)
             return {"RUNNING_MODAL"}
         return self.execute(context)
@@ -101,6 +149,7 @@ class Generate(bpy.types.Operator):
         if not s.image or not image.is_file() or image.suffix.lower() not in workflow.IMAGE_EXTENSIONS:
             self.report({"ERROR"}, "Choose a valid PNG, JPG, WEBP, BMP or TIFF image")
             return {"CANCELLED"}
+        load_source_preview(image)
         engine, python = path(s.engine), path(s.python)
         if not (s.engine and s.python and python.is_file() and (engine/"run.py").is_file()):
             try:
@@ -112,7 +161,7 @@ class Generate(bpy.types.Operator):
                 s.status = str(exc)
                 self.report({"ERROR"}, str(exc))
                 return {"CANCELLED"}
-        forward, up = ("X","Z") if self.automatic else (s.forward,s.up)
+        forward, up = (s.forward,s.up)
         if forward[-1] == up[-1]:
             self.report({"ERROR"}, "Forward and up must be different axes")
             return {"CANCELLED"}
@@ -129,15 +178,18 @@ class Generate(bpy.types.Operator):
             self.report({"ERROR"}, "Configure Pose Python or explicitly confirm a human")
             return {"CANCELLED"}
         self._scene=context.scene
+        resolution, texres = QUALITY[s.quality] if self.automatic else (s.resolution,s.texture_resolution)
         self._config = dict(image=image,python=python,engine=engine,pose_python=pose_python,
-                            manual=manual,resolution=128 if self.automatic else s.resolution,
-                            baked=True if self.automatic else s.texture,
-                            texres="1024" if self.automatic else s.texture_resolution,
-                            forward=forward,up=up,rotation=(0,0,0) if self.automatic else tuple(s.rotation),
-                            ground=True if self.automatic else s.ground,height=0 if self.automatic else s.height,
-                            smoothing=1 if self.automatic else s.smoothing,
-                            auto_rig=True if self.automatic else s.auto_rig, automatic=self.automatic)
+                            manual=manual,resolution=resolution,baked=s.texture,texres=texres,
+                            forward=forward,up=up,rotation=tuple(s.rotation),
+                            ground=s.ground,height=s.height,smoothing=s.smoothing,
+                            auto_rig=s.creation_rig if self.automatic else s.auto_rig, automatic=self.automatic)
         s.last_fbx=""
+        s.result_warning=""
+        s.job_state="RUNNING"
+        s.started_at=time.monotonic()
+        s.stage=1
+        s.pose_state="PENDING"
         self._landmarks=[]
         s.busy=True
         try:
@@ -148,6 +200,7 @@ class Generate(bpy.types.Operator):
                 self.start("Detecting full-body pose", [str(pose_python),str(Path(__file__).with_name("pose_worker.py")),str(image),str(self._output/"pose.json")],self._output)
                 self._stage="pose"
             else:
+                s.pose_state="SKIPPED"
                 self.start_reconstruction()
             self._timer=context.window_manager.event_timer_add(.5,window=context.window)
             context.window_manager.modal_handler_add(self)
@@ -161,6 +214,7 @@ class Generate(bpy.types.Operator):
         self._process=subprocess.Popen(args,cwd=str(cwd),stdout=self._log,stderr=subprocess.STDOUT)
 
     def start_reconstruction(self):
+        self._scene.image2fbx.stage=2
         c=self._config
         args=[str(c["python"]),str(c["engine"]/"run.py"),str(c["image"]),"--device","cpu",
               "--output-dir",str(self._output),"--mc-resolution",str(c["resolution"]),"--model-save-format","obj"]
@@ -179,18 +233,23 @@ class Generate(bpy.types.Operator):
         self._scene.image2fbx.busy=False
 
     def fail(self,context,exc):
+        self._scene.image2fbx.job_state="ERROR"
         self._scene.image2fbx.status=str(exc)[-350:]
         self.report({"ERROR"},str(exc)[-1000:])
         self.cleanup(context)
         return {"CANCELLED"}
 
     def cancel(self,context):
+        self._scene.image2fbx.job_state="CANCELLED"
         self._scene.image2fbx.status="Cancelled"
         self.cleanup(context)
 
     def modal(self,context,event):
         if event.type=="ESC":
             self.cancel(context); return {"CANCELLED"}
+        if event.type=="TIMER":
+            for area in context.screen.areas if context.screen else []:
+                if area.type=="VIEW_3D": area.tag_redraw()
         if event.type!="TIMER" or self._process.poll() is None:
             return {"PASS_THROUGH"}
         try:
@@ -201,10 +260,12 @@ class Generate(bpy.types.Operator):
                 result=json.loads(file.read_text()) if self._process.returncode==0 and file.is_file() else {}
                 if result.get("detected"):
                     self._landmarks=result["landmarks"]
+                    self._scene.image2fbx.pose_state="DETECTED"
                 elif not self._config["manual"]:
                     self._log.seek(0)
                     raise RuntimeError("No reliable full-body pose. Use a clear front-facing human or manual confirmation. "+self._log.read()[-400:])
                 else:
+                    self._scene.image2fbx.pose_state="FALLBACK"
                     self.report({"WARNING"},"Pose detection unavailable; using manual human confirmation")
                 self.start_reconstruction()
                 return {"RUNNING_MODAL"}
@@ -213,6 +274,8 @@ class Generate(bpy.types.Operator):
                 self._log.seek(0); raise RuntimeError(self._log.read()[-1000:] or "No mesh generated")
             if context.mode!="OBJECT":
                 raise RuntimeError("Switch to Object Mode before generating")
+            self._scene.image2fbx.stage=3
+            self._scene.image2fbx.status="Importing mesh and preparing character"
             before=set(bpy.data.objects)
             bpy.ops.wm.obj_import(filepath=str(mesh),forward_axis=c["forward"],up_axis=c["up"])
             objects=[o for o in bpy.data.objects if o not in before and o.type=="MESH"]
@@ -227,14 +290,21 @@ class Generate(bpy.types.Operator):
             human.refine(objects,c["smoothing"])
             warnings=[]
             if c["baked"] and not texture_ok: warnings.append("Baked texture/UV unavailable")
+            rigged=False
             if c["auto_rig"]:
                 if len(objects)!=1: warnings.append("Join mesh parts before rigging")
                 else:
-                    try: human.rig(context,objects[0],self._landmarks)
+                    try:
+                        human.rig(context,objects[0],self._landmarks)
+                        rigged=True
                     except Exception as exc: warnings.append("Rig failed: "+str(exc))
             if c["automatic"]:
-                if not self._landmarks:
+                if not self._landmarks and rigged:
                     warnings.append("Pose not verified; approximate template rig")
+                if not self._landmarks and not rigged:
+                    warnings.append("Pose not verified; human confirmed by user")
+                self._scene.image2fbx.stage=4
+                self._scene.image2fbx.status="Saving FBX"
                 dest=workflow.output_path(c["image"])
                 human.select_only(context,objects)
                 result=bpy.ops.image2fbx.export(filepath=str(dest))
@@ -244,6 +314,9 @@ class Generate(bpy.types.Operator):
                 self._scene.image2fbx.status="FBX saved: "+dest.name+(" | "+"; ".join(warnings) if warnings else "")
             else:
                 self._scene.image2fbx.status="Generated human"+(" | "+"; ".join(warnings) if warnings else "")
+            self._scene.image2fbx.result_warning="; ".join(warnings)
+            self._scene.image2fbx.job_state="WARNING" if warnings else "DONE"
+            self._scene.image2fbx.stage=5
             self.report({"WARNING"} if warnings else {"INFO"},self._scene.image2fbx.status)
             self.cleanup(context)
             return {"FINISHED"}
@@ -319,47 +392,123 @@ class OpenOutput(bpy.types.Operator):
     bl_label="Open FBX folder"
     def execute(self,context):
         last=context.scene.image2fbx.last_fbx
-        if not last or not Path(last).is_file():
-            self.report({"ERROR"},"No saved FBX to open")
+        folder=Path(last).parent if last else Path.home()/"Documents/Image2Human FBX"
+        if not folder.is_dir():
+            self.report({"ERROR"},"No output folder yet; generate a character first")
             return {"CANCELLED"}
-        bpy.ops.wm.path_open(filepath=str(Path(last).parent))
+        bpy.ops.wm.path_open(filepath=str(folder))
         return {"FINISHED"}
 
 class Panel(bpy.types.Panel):
-    bl_label="Image2Human FBX"
+    bl_label="Human Character Studio"
     bl_idname="VIEW3D_PT_image2fbx"
     bl_space_type="VIEW_3D"
     bl_region_type="UI"
     bl_category="Image2FBX"
     def draw(self,context):
-        s=context.scene.image2fbx; layout=self.layout
-        col=layout.column();col.enabled=not s.busy
-        col.operator("image2fbx.generate",text="Choose Human Image & Create FBX",icon="IMAGE_DATA").automatic=True
-        if s.busy: layout.label(text="Esc cancels generation")
+        s=context.scene.image2fbx
+        layout=self.layout
+        width=max(18,int(context.region.width/8)-5)
+        header=layout.row()
+        header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
+        header.label(text="v0.3.0")
+        source=layout.box()
+        source.label(text="Source image",icon="IMAGE_DATA")
+        if s.image:
+            if _previews is not None and _preview_path==str(path(s.image)) and "source" in _previews:
+                preview=source.row()
+                preview.alignment="CENTER"
+                preview.template_icon(icon_value=_previews["source"].icon_id,scale=6)
+            wrap_label(source,Path(s.image).name,width)
+        else:
+            wrap_label(source,"Choose a full-body human or cartoon image.",width)
+        quality=layout.box()
+        quality.label(text="Creation settings",icon="PREFERENCES")
+        col=quality.column()
+        col.enabled=not s.busy
+        col.prop(s,"quality",expand=True)
+        res,tex=QUALITY[s.quality]
+        col.label(text=f"Mesh {res} / Texture {tex}" if s.texture else f"Mesh {res} / Vertex colors")
+        col.prop(s,"texture")
+        col.prop(s,"creation_rig")
+        col.prop(s,"ground")
+        col.prop(s,"smoothing",slider=True)
+        if s.quality=="DETAIL":
+            wrap_label(quality,"High detail takes longer on Intel CPU.",width,icon="INFO")
+        actions=layout.column(align=True)
+        actions.enabled=not s.busy and context.mode=="OBJECT"
+        row=actions.row()
+        row.scale_y=1.8
+        op=row.operator("image2fbx.generate",text="Choose Image & Create FBX",icon="PLAY")
+        op.automatic=True
+        op.reuse_source=False
+        if s.image:
+            op=actions.operator("image2fbx.generate",text="Recreate This Image",icon="FILE_REFRESH")
+            op.automatic=True
+            op.reuse_source=True
+        status=layout.box()
+        status.label(text="Processing",icon="TIME")
+        if s.busy:
+            elapsed=max(0,int(time.monotonic()-s.started_at))
+            status.label(text=f"Running • {elapsed//60}m {elapsed%60:02d}s")
+            for step,label in [(1,"Pose detection"),(2,"3D reconstruction"),(3,"Mesh, textures & rig"),(4,"FBX export")]:
+                if step==1 and s.pose_state in {"SKIPPED","FALLBACK"}:
+                    status.label(text="Pose: template fallback",icon="INFO")
+                else:
+                    status.label(text=label,icon="CHECKMARK" if s.stage>step else ("TIME" if s.stage==step else "RADIOBUT_OFF"))
+            wrap_label(status,s.status,width)
+            status.label(text="Esc to cancel",icon="X")
+        elif s.job_state in {"DONE","WARNING"}:
+            status.label(text="Export complete" if s.last_fbx else "Character created",icon="CHECKMARK")
+            if s.result_warning:
+                wrap_label(status,s.result_warning,width,icon="ERROR")
+        elif s.job_state in {"ERROR","CANCELLED"}:
+            wrap_label(status,s.status,width,icon="ERROR" if s.job_state=="ERROR" else "CANCEL")
+        elif s.status:
+            wrap_label(status,s.status,width,icon="INFO")
+        else:
+            status.label(text="Ready • Local CPU",icon="CHECKMARK")
+        result=layout.box()
+        result.label(text="Output & character tools",icon="FILE_3D")
         if s.last_fbx:
-            layout.label(text=Path(s.last_fbx).name,icon="CHECKMARK")
-            layout.operator("image2fbx.open_output",icon="FILE_FOLDER")
-        if s.status:
-            for i in range(0,len(s.status),55):
-                layout.label(text=s.status[i:i+55])
-        layout.prop(s,"advanced")
+            f=Path(s.last_fbx)
+            wrap_label(result,f.name,width,icon="FILE_TICK")
+            try:
+                result.label(text=f"{f.stat().st_size/1048576:.2f} MB")
+            except OSError:
+                result.label(text="File unavailable",icon="ERROR")
+        result.operator("image2fbx.open_output",icon="FILE_FOLDER")
+        tools=result.column(align=True)
+        tools.enabled=not s.busy and context.mode=="OBJECT"
+        tools.operator("image2fbx.orient",icon="ORIENTATION_GLOBAL")
+        tools.operator("image2fbx.rig",text="Create Humanoid Rig",icon="ARMATURE_DATA")
+        tools.operator("image2fbx.export",text="Export Selected FBX",icon="EXPORT")
+        layout.prop(s,"advanced",toggle=True,icon="TRIA_DOWN" if s.advanced else "TRIA_RIGHT")
         if s.advanced:
-            col=layout.column(); col.enabled=not s.busy
-            for name in ("image","python","engine","pose_python","manual","resolution","texture"):
+            col=layout.box().column()
+            col.enabled=not s.busy
+            col.label(text="Engine paths",icon="CONSOLE")
+            for name in ("image","python","engine","pose_python","manual"):
                 col.prop(s,name)
-            if s.texture: col.prop(s,"texture_resolution")
-            col.label(text="Orientation and refinement")
-            for name in ("forward","up","rotation","ground","height","smoothing","auto_rig"):
+            col.label(text="Orientation & scale")
+            for name in ("forward","up","rotation","height"):
                 col.prop(s,name)
-            col.operator("image2fbx.generate",text="Generate with advanced settings").automatic=False
-            col.operator("image2fbx.orient")
-            col.operator("image2fbx.rig")
-            col.operator("image2fbx.export")
+            col.label(text="Custom generation")
+            for name in ("resolution","texture_resolution","auto_rig"):
+                col.prop(s,name)
+            col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
 classes=(Settings,Generate,Orient,Rig,Export,OpenOutput,Panel)
 def register():
+    global _previews
+    _previews=bpy.utils.previews.new()
     for cls in classes: bpy.utils.register_class(cls)
     bpy.types.Scene.image2fbx=bpy.props.PointerProperty(type=Settings)
 def unregister():
+    global _previews, _preview_path
+    if _previews is not None:
+        bpy.utils.previews.remove(_previews)
+        _previews=None
+        _preview_path=None
     del bpy.types.Scene.image2fbx
     for cls in reversed(classes): bpy.utils.unregister_class(cls)
