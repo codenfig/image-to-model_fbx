@@ -1,5 +1,5 @@
 """Blender registration and draw contract smoke (does not require a display)."""
-import ast
+import tempfile
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +16,9 @@ class Layout:
         def call(*args,**kwargs):
             if name=="operator":
                 assert args[0].startswith("image2fbx.")
-                return SimpleNamespace()
+                op=SimpleNamespace()
+                self.calls.append((args[0],kwargs.get("text"),op))
+                return op
             if name=="prop":
                 assert hasattr(args[0],args[1]), args
             if "icon" in kwargs:
@@ -40,8 +42,28 @@ try:
         settings.result_warning="Pose not verified"
         settings.advanced=True
         addon.Panel.draw(panel,context)
-    settings.image="/tmp/character.webp"
+    settings.busy=False
+    settings.advanced=False
+    settings.image=""
+    panel.layout.calls.clear()
     addon.Panel.draw(panel,context)
+    assert any(name=="image2fbx.select_source" and label=="Add Image" for name,label,op in panel.layout.calls)
+    assert not any(name=="image2fbx.generate" for name,label,op in panel.layout.calls)
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/"reference.png"
+        image=bpy.data.images.new("test reference",width=4,height=4)
+        image.filepath_raw=str(path);image.file_format="PNG";image.save()
+        before=set(bpy.context.scene.objects)
+        assert bpy.ops.image2fbx.select_source(filepath=str(path))=={"FINISHED"}
+        assert settings.image==str(path) and not settings.busy
+        assert settings.job_state=="IDLE" and settings.stage==0 and not settings.last_fbx
+        assert before==set(bpy.context.scene.objects)
+        assert addon._preview_path==str(path)
+        panel.layout.calls.clear()
+        addon.Panel.draw(panel,context)
+        assert any(name=="image2fbx.select_source" and label=="Change Image" for name,label,op in panel.layout.calls)
+        gen=[op for name,label,op in panel.layout.calls if name=="image2fbx.generate" and label=="GENERATE Model"]
+        assert len(gen)==1 and gen[0].automatic and gen[0].reuse_source
 finally:
     addon.unregister()
 print("STUDIO PANEL CONTRACT PASSED")

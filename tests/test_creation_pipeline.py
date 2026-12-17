@@ -84,10 +84,13 @@ try:
         settings.quality="DETAIL"
         settings.texture=True
         settings.creation_rig=True
+        assert bpy.ops.image2fbx.select_source(filepath=str(source))=={"FINISHED"}
+        assert not settings.busy and not (engine/"args.json").exists()
         job=Job()
-        job.filepath=str(source)
+        job.reuse_source=True
+        job.filepath=""
         ctx=BackgroundContext()
-        assert job.execute(ctx)=={"RUNNING_MODAL"}, settings.status
+        assert job.invoke(ctx,None)=={"RUNNING_MODAL"}, settings.status
         assert settings.busy and settings.stage==2
         assert addon._preview_path==str(source)
         deadline=time.monotonic()+20

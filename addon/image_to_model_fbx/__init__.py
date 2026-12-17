@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 3, 0), "blender": (4, 2, 0),
+           "version": (0, 3, 1), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -109,9 +109,55 @@ def materialize(obj, folder, baked):
         obj.data.materials.append(mat)
     return False
 
+def valid_source(value):
+    if not value:
+        return False
+    image=path(value)
+    return image.is_file() and image.suffix.lower() in workflow.IMAGE_EXTENSIONS
+
+
+class SelectSource(bpy.types.Operator):
+    bl_idname="image2fbx.select_source"
+    bl_label="Add Image"
+    bl_description="Choose a human reference image without starting reconstruction"
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
+    filter_glob: bpy.props.StringProperty(default="*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff", options={"HIDDEN"})
+
+    def invoke(self,context,event):
+        if context.scene.image2fbx.busy:
+            self.report({"WARNING"},"Wait for the current generation to finish")
+            return {"CANCELLED"}
+        if context.scene.image2fbx.image:
+            self.filepath=context.scene.image2fbx.image
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self,context):
+        s=context.scene.image2fbx
+        if s.busy:
+            self.report({"WARNING"},"Wait for the current generation to finish")
+            return {"CANCELLED"}
+        if not valid_source(self.filepath):
+            self.report({"ERROR"},"Choose a valid PNG, JPG, WEBP, BMP or TIFF image")
+            return {"CANCELLED"}
+        image=path(self.filepath)
+        load_source_preview(image)
+        s.image=str(image)
+        s.last_fbx=""
+        s.result_warning=""
+        s.stage=0
+        s.pose_state="PENDING"
+        s.job_state="IDLE"
+        s.status="Image added. Click GENERATE Model when ready."
+        if context.screen:
+            for area in context.screen.areas:
+                if area.type=="VIEW_3D": area.tag_redraw()
+        return {"FINISHED"}
+
+
 class Generate(bpy.types.Operator):
     bl_idname = "image2fbx.generate"
-    bl_label = "Generate human character"
+    bl_label = "GENERATE Model"
     filepath: bpy.props.StringProperty(subtype="FILE_PATH", options={"SKIP_SAVE"})
     filter_glob: bpy.props.StringProperty(default="*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff", options={"HIDDEN"})
     automatic: bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})
@@ -141,7 +187,8 @@ class Generate(bpy.types.Operator):
             self.report({"ERROR"}, "Wait for the current job or switch to Object Mode")
             return {"CANCELLED"}
         if self.automatic:
-            s.image = self.filepath
+            if not self.reuse_source:
+                s.image = self.filepath
             if not s.image:
                 self.report({"ERROR"}, "Choose one full-body human image")
                 return {"CANCELLED"}
@@ -411,10 +458,11 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.3.0")
+        header.label(text="v0.3.1")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
-        if s.image:
+        has_image=valid_source(s.image)
+        if has_image:
             if _previews is not None and _preview_path==str(path(s.image)) and "source" in _previews:
                 preview=source.row()
                 preview.alignment="CENTER"
@@ -422,6 +470,10 @@ class Panel(bpy.types.Panel):
             wrap_label(source,Path(s.image).name,width)
         else:
             wrap_label(source,"Choose a full-body human or cartoon image.",width)
+        choose=source.row()
+        choose.enabled=not s.busy
+        choose.scale_y=1.3
+        choose.operator("image2fbx.select_source", text="Change Image" if has_image else "Add Image", icon="FILE_FOLDER")
         quality=layout.box()
         quality.label(text="Creation settings",icon="PREFERENCES")
         col=quality.column()
@@ -435,17 +487,16 @@ class Panel(bpy.types.Panel):
         col.prop(s,"smoothing",slider=True)
         if s.quality=="DETAIL":
             wrap_label(quality,"High detail takes longer on Intel CPU.",width,icon="INFO")
-        actions=layout.column(align=True)
-        actions.enabled=not s.busy and context.mode=="OBJECT"
-        row=actions.row()
-        row.scale_y=1.8
-        op=row.operator("image2fbx.generate",text="Choose Image & Create FBX",icon="PLAY")
-        op.automatic=True
-        op.reuse_source=False
-        if s.image:
-            op=actions.operator("image2fbx.generate",text="Recreate This Image",icon="FILE_REFRESH")
+        if has_image:
+            actions=layout.column(align=True)
+            actions.enabled=not s.busy and context.mode=="OBJECT"
+            row=actions.row()
+            row.scale_y=2.0
+            op=row.operator("image2fbx.generate",text="GENERATE Model",icon="PLAY")
             op.automatic=True
             op.reuse_source=True
+            if context.mode!="OBJECT":
+                layout.label(text="Switch to Object Mode to generate",icon="INFO")
         status=layout.box()
         status.label(text="Processing",icon="TIME")
         if s.busy:
@@ -498,7 +549,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,Generate,Orient,Rig,Export,OpenOutput,Panel)
+classes=(Settings,SelectSource,Generate,Orient,Rig,Export,OpenOutput,Panel)
 def register():
     global _previews
     _previews=bpy.utils.previews.new()
