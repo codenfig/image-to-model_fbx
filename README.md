@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.6.0
+# Image to Model FBX — Human Character Edition 0.6.1
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,7 +20,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.6.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.6.1.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
 
@@ -53,6 +53,14 @@ The automatic rig contains **21 deform bones plus nine non-deforming controls**:
 Select a single rig, Edit Bone Alignment, and Recalculate Skin Weights to refit controllers and regenerate weights from edited rest joints. This resets the control transforms; do this before creating animations. Save Rigged Blender File saves a copy of the whole scene with native controls and textures. Automatic FBX export retains the deform hierarchy and weights (including any necessary parent bone) but does not bake animation or transfer Blender IK constraints. Use the .blend file for the native IK workflow.
 
 No single-image method can guarantee missing anatomy, separated fingers, clean topology, facial expression controls, or correct hidden surfaces. These controls cover the body, not a full facial/finger animation rig.
+
+## T-pose and textured preview (0.6.1)
+
+The automatic workflow now switches the viewport to Material Preview when **Show textured result** is enabled (default). Gray Solid shading does not mean that the exported FBX is missing textures. Click **Textured Preview** to inspect the colored model without skeleton clutter; **Pose Character** and **Edit Bone Alignment** show the bones again. You can disable auto-preview if your GPU is slow.
+
+For near-frontal T-poses, a narrow bilateral arm band in the mesh silhouette triggers a specialized fit for shoulder, elbow, wrist, hand, spine and bilateral leg joint placement. The root is placed near the feet. This is a heuristic for horizontally extended arms, not an automatic reposing system. Arms-down characters retain the previous fitter. The texture is still reconstructed by TripoSR, and more geometry resolution cannot recreate missing facial details. Use the original high-resolution full-body image, rather than a screenshot or thumbnail, with a neutral background and uncropped hands and feet. Inspect the material preview before deciding whether an output needs geometry repair.
+
+Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_t_pose.py`.
 
 ## Model choices and limitations
 

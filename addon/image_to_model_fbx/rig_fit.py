@@ -68,6 +68,61 @@ class Silhouette:
         return Vector((self.lo.x+x*self.width,y,self.lo.z+z*self.height))
 
 
+    def t_pose_band(self):
+        """Detect a narrow bilateral horizontal arm band, not a wide torso."""
+        if self.width < self.height*.68:
+            return None
+        bands=[]
+        for j in range(int(.46*self.nz),int(.83*self.nz)):
+            r=self.rows[j]
+            if r and r[0]<.15 and r[-1]>.85 and len(r)>.65*self.nx:
+                bands.append(j)
+        if not bands or len(bands)>self.nz*.19:
+            return None
+        z=(bands[len(bands)//2]+.5)/self.nz
+        if self.span(min(.98,z+.14))>.65 or self.span(max(.02,z-.16))>.65:
+            return None
+        return z
+
+    def column_center(self,x,z):
+        """Find the center of the connected vertical arm section near z."""
+        i=max(0,min(self.nx-1,int(x*self.nx)))
+        xx=(i+.5)/self.nx
+        hits=[j for j,row in enumerate(self.rows)
+              if any(abs(v-xx)<.25/self.nx for v in row)]
+        if not hits:
+            return z
+        mid=min(hits,key=lambda j:abs((j+.5)/self.nz-z))
+        group=set(hits)
+        a=b=mid
+        while a-1 in group: a-=1
+        while b+1 in group: b+=1
+        return (a+b+1)/(2*self.nz)
+
+    def t_pose_arms(self,z):
+        """Place shoulder, elbow, wrist and hand along mesh arm centerlines."""
+        # Estimate torso width below the arms; shoulders near the torso edges.
+        lower=self.row(max(.02,z-.13))
+        half=max(.08,min(.24,(max(lower)-min(lower))/2 if lower else .15))
+        coords={}
+        for side,sign in (("L",1),("R",-1)):
+            # Bilateral fit respects stylized proportions and exact arm reach.
+            shoulder=.5+sign*half*.92
+            hand=.5+sign*.475
+            wrist=shoulder+(hand-shoulder)*.79
+            elbow=shoulder+(wrist-shoulder)*.51
+            for name,x in (("shoulder",shoulder),("elbow",elbow),("wrist",wrist),("hand",hand)):
+                zz=self.column_center(x,z) if name!="shoulder" else z
+                coords[name+"."+side]=(x,max(z-.07,min(z+.07,zz)))
+        for name in ("shoulder","elbow","wrist","hand"):
+            a,b=coords[name+".L"],coords[name+".R"]
+            # Average vertical alignment for a confirmed near-horizontal T pose.
+            avg=(a[1]+b[1])/2
+            coords[name+".L"]=(a[0],avg)
+            coords[name+".R"]=(b[0],avg)
+        return coords
+
+
 def fit_joints(obj,lo,hi,landmarks,seed):
     """Refine landmarks or estimate from the mesh silhouette and surface depth.
 
@@ -120,6 +175,26 @@ def fit_joints(obj,lo,hi,landmarks,seed):
         source="Mesh silhouette"
     else:
         source="Pose landmarks + mesh silhouette"
+    t_band=sil.t_pose_band()
+    if t_band is not None:
+        coords.update(sil.t_pose_arms(t_band))
+        # The central spine should not inherit a tilted shoulder detection.
+        coords["chest"]=(.5,t_band)
+        coords["neck"]=(.5,min(.91,t_band+.055))
+        # Locate leg separation below the arms, avoiding skewed landmarks.
+        crotch=.35
+        for j in range(15,int(min(.59,t_band-.12)*100)):
+            row=sil.row(j/100)
+            if row and min(row)<.46 and max(row)>.54 and not any(abs(x-.5)<.025 for x in row):
+                crotch=j/100
+        hip=min(t_band-.13,crotch+.075)
+        coords["hip"]=(.5,hip)
+        for side,sign in (("L",1),("R",-1)):
+            coords["hip."+side]=(.5+(sil.side_center(max(.06,crotch-.035),sign)-.5)*.78,hip)
+            for name,z in (("knee",crotch*.54),("ankle",.065),("toe",.025)):
+                coords[name+"."+side]=(sil.side_center(z,sign),z)
+        coords["head"]=(.5,.97)
+        source+=" + T-pose fit"
     # Separate anatomical spine and neck rather than one long torso bone.
     hip=coords["hip"];chest=coords["chest"];neck=coords["neck"]
     if chest[1]<=hip[1]: chest=(chest[0],min(.85,hip[1]+.10))
@@ -136,4 +211,10 @@ def fit_joints(obj,lo,hi,landmarks,seed):
         # Toes extend anteriorly, heels/ankles stay approximately central.
         bias=-.38 if name.startswith("toe.") else -.20 if name.startswith("ball.") else .06 if name.startswith("ankle.") else 0
         points[name]=sil.snap(x,z,bias)
+    if t_band is not None:
+        for name in ("shoulder","elbow","wrist","hand"):
+            a,b=points[name+".L"],points[name+".R"]
+            # Keep left/right joint heights aligned; depth stays mesh-fitted.
+            if abs(a.z-b.z)<height*.075:
+                a.z=b.z=(a.z+b.z)/2
     return points,source

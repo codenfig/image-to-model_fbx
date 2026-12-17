@@ -11,7 +11,8 @@ def create_edit_controls(data, height):
     eb=data.edit_bones
     root=eb.get("CTRL_root") or eb.new("CTRL_root")
     hip=eb["hips"].head.copy()
-    root.head=Vector((hip.x,hip.y,hip.z-height*.48))
+    ground=min(eb["toe.L"].tail.z,eb["toe.R"].tail.z)
+    root.head=Vector((hip.x,hip.y,ground-height*.025))
     root.tail=root.head+Vector((0,0,height*.10))
     root.use_deform=False
     eb["hips"].parent=root

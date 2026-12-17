@@ -31,6 +31,14 @@ addon.register()
 try:
     settings=bpy.context.scene.image2fbx
     assert settings.quality=="BALANCED" and settings.creation_rig and settings.smoothing==3
+    assert settings.preview_material
+    space=SimpleNamespace(shading=SimpleNamespace(type="SOLID"),overlay=SimpleNamespace(show_bones=True))
+    area=SimpleNamespace(type="VIEW_3D",spaces=SimpleNamespace(active=space),tag_redraw=lambda:None)
+    preview_ctx=SimpleNamespace(screen=SimpleNamespace(areas=[area]))
+    addon.show_textured(preview_ctx,clean=True)
+    assert space.shading.type=="MATERIAL" and not space.overlay.show_bones
+    addon.show_skeleton(preview_ctx)
+    assert space.overlay.show_bones
     assert addon.QUALITY["BALANCED"]==(128,"1024")
     panel=SimpleNamespace(layout=Layout())
     context=SimpleNamespace(scene=bpy.context.scene, region=SimpleNamespace(width=320), mode="OBJECT")

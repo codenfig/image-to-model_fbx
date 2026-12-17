@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 6, 0), "blender": (4, 2, 0),
+           "version": (0, 6, 1), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -51,6 +51,7 @@ class Settings(bpy.types.PropertyGroup):
     manual: bpy.props.BoolProperty(name="I confirm this is one human", description="Manual fallback for stylized humans when pose detection fails; not a detection result", default=False)
     resolution: bpy.props.IntProperty(name="Mesh resolution", default=128, min=64, max=256)
     texture: bpy.props.BoolProperty(name="Bake texture", default=True)
+    preview_material: bpy.props.BoolProperty(name="Show textured result", default=True,description="Switch to Material Preview after successful generation")
     texture_resolution: bpy.props.EnumProperty(name="Texture size", items=[(str(n),str(n),"") for n in (512,1024,2048)], default="1024")
     forward: bpy.props.EnumProperty(name="OBJ forward axis", items=AXES, default="X")
     up: bpy.props.EnumProperty(name="Source up", items=AXES, default="Z")
@@ -96,6 +97,7 @@ def materialize(obj, folder, baked):
         mat.use_nodes = True
         node = mat.node_tree.nodes.new("ShaderNodeTexImage")
         node.image = img
+        mat.node_tree.nodes.active = node
         mat.node_tree.links.new(node.outputs["Color"], mat.node_tree.nodes.get("Principled BSDF").inputs["Base Color"])
         obj.data.materials.clear()
         obj.data.materials.append(mat)
@@ -117,6 +119,36 @@ def materialize(obj, folder, baked):
         obj.data.materials.clear()
         obj.data.materials.append(mat)
     return False
+
+def show_textured(context, clean=False):
+    """Use the actual imported colors instead of the default gray solid display."""
+    screen=getattr(context,"screen",None)
+    if screen is None: return
+    for area in screen.areas:
+        if area.type!="VIEW_3D": continue
+        space=area.spaces.active
+        space.shading.type="MATERIAL"
+        if clean: space.overlay.show_bones=False
+        area.tag_redraw()
+
+
+def show_skeleton(context):
+    screen=getattr(context,"screen",None)
+    if screen:
+        for area in screen.areas:
+            if area.type=="VIEW_3D":
+                area.spaces.active.overlay.show_bones=True
+                area.tag_redraw()
+
+
+class TexturedPreview(bpy.types.Operator):
+    bl_idname="image2fbx.textured_preview"
+    bl_label="Textured Preview"
+    bl_description="Show imported colors and textures in Material Preview without bones"
+    def execute(self,context):
+        show_textured(context,clean=True)
+        return {"FINISHED"}
+
 
 def valid_source(value):
     if not value:
@@ -433,6 +465,8 @@ class Generate(bpy.types.Operator):
                 human.select_only(context,[obj for group in self._groups for obj in group])
                 warnings=self._warnings
                 self._scene.image2fbx.status=f"{len(self._files)}/4 characters exported"
+            if self._scene.image2fbx.preview_material:
+                show_textured(context)
             self._scene.image2fbx.result_warning="; ".join(warnings)
             self._scene.image2fbx.job_state="WARNING" if warnings else "DONE"
             self._scene.image2fbx.stage=5
@@ -485,6 +519,7 @@ class EditAlignment(bpy.types.Operator):
             arm,meshes=human.selected_rig(context)
             human.select_only(context,[arm])
             arm.show_in_front=True
+            show_skeleton(context)
             arm.data.display_type="OCTAHEDRAL"
             bpy.ops.object.mode_set(mode="EDIT")
             self.report({"INFO"},"Adjust joints, then return to Object Mode and recalculate weights")
@@ -524,6 +559,7 @@ class PoseControls(bpy.types.Operator):
         try:
             arm,_=human.selected_rig(context)
             human.select_only(context,[arm])
+            show_skeleton(context)
             bpy.ops.object.mode_set(mode="POSE")
             bpy.ops.pose.select_all(action="DESELECT")
             self.report({"INFO"},"Move CTRL_hand / CTRL_foot, or pose deform bones for FK limbs")
@@ -607,7 +643,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.6.0")
+        header.label(text="v0.6.1")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -638,6 +674,7 @@ class Panel(bpy.types.Panel):
         res,tex=QUALITY[s.quality]
         col.label(text=f"Mesh {res} / Texture {tex}" if s.texture else f"Mesh {res} / Vertex colors")
         col.prop(s,"texture")
+        col.prop(s,"preview_material")
         col.prop(s,"creation_rig")
         col.prop(s,"ground")
         col.prop(s,"smoothing",slider=True)
@@ -692,6 +729,7 @@ class Panel(bpy.types.Panel):
             except OSError:
                 result.label(text="File unavailable",icon="ERROR")
         result.operator("image2fbx.open_output",icon="FILE_FOLDER")
+        result.operator("image2fbx.textured_preview",icon="MATERIAL")
         tools=result.column(align=True)
         tools.enabled=not s.busy and context.mode=="OBJECT"
         tools.operator("image2fbx.orient",icon="ORIENTATION_GLOBAL")
@@ -716,7 +754,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,SelectSource,Generate,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)
+classes=(Settings,TexturedPreview,SelectSource,Generate,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)
 def register():
     global _previews
     _previews=bpy.utils.previews.new()
