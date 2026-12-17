@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 6, 1), "blender": (4, 2, 0),
+           "version": (0, 6, 2), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -53,6 +53,11 @@ class Settings(bpy.types.PropertyGroup):
     texture: bpy.props.BoolProperty(name="Bake texture", default=True)
     preview_material: bpy.props.BoolProperty(name="Show textured result", default=True,description="Switch to Material Preview after successful generation")
     texture_resolution: bpy.props.EnumProperty(name="Texture size", items=[(str(n),str(n),"") for n in (512,1024,2048)], default="1024")
+    facing: bpy.props.EnumProperty(name="Facing direction",items=[
+        ("AUTO","Auto","Use bilateral shoe/ankle depth when confident; otherwise retain source orientation"),
+        ("KEEP","Keep","Retain default OBJ axes and manual rotation"),
+        ("REVERSE","Reverse","Apply a further 180-degree turn before rigging"),
+    ],default="AUTO")
     forward: bpy.props.EnumProperty(name="OBJ forward axis", items=AXES, default="X")
     up: bpy.props.EnumProperty(name="Source up", items=AXES, default="Z")
     rotation: bpy.props.FloatVectorProperty(name="Correction XYZ (degrees)", size=3, default=(0,0,0))
@@ -274,7 +279,7 @@ class Generate(bpy.types.Operator):
         resolution, texres = QUALITY[s.quality] if self.automatic else (s.resolution,s.texture_resolution)
         self._config = dict(image=image,python=python,engine=engine,pose_python=pose_python,
                             manual=manual,resolution=resolution,baked=s.texture,texres=texres,
-                            forward=forward,up=up,rotation=tuple(s.rotation),
+                            forward=forward,up=up,rotation=tuple(s.rotation),facing=s.facing,
                             ground=s.ground,height=s.height,smoothing=s.smoothing,
                             auto_rig=s.creation_rig if self.automatic else s.auto_rig, automatic=self.automatic,
                             has_pose=bool(s.pose_python and pose_python.is_file()), sheet=s.input_mode=="SHEET")
@@ -416,8 +421,15 @@ class Generate(bpy.types.Operator):
                 obj["pose_json"]=json.dumps(self._landmarks)
                 obj["pose_source"]="MediaPipe" if self._landmarks else "Manual human confirmation"
             human.orient(context,objects,c["rotation"],c["ground"],c["height"])
+            mode=c["facing"]
+            if mode=="AUTO" and any(abs(v)>1e-6 for v in c["rotation"]):
+                mode="KEEP"
+            facing=human.correct_facing(context,objects,mode)
+            for obj in objects: obj["image2human_facing"]=facing
             human.refine(objects,c["smoothing"])
             warnings=[]
+            if mode=="AUTO" and facing.startswith("Unverified"):
+                warnings.append("Facing not verified; inspect front view or Flip Facing")
             if c["baked"] and not texture_ok: warnings.append("Baked texture/UV unavailable")
             rigged=False
             if c["auto_rig"]:
@@ -467,6 +479,7 @@ class Generate(bpy.types.Operator):
                 self._scene.image2fbx.status=f"{len(self._files)}/4 characters exported"
             if self._scene.image2fbx.preview_material:
                 show_textured(context)
+            front_view(context,[o for group in self._groups for o in group] if c["sheet"] else objects)
             self._scene.image2fbx.result_warning="; ".join(warnings)
             self._scene.image2fbx.job_state="WARNING" if warnings else "DONE"
             self._scene.image2fbx.stage=5
@@ -475,6 +488,41 @@ class Generate(bpy.types.Operator):
             return {"FINISHED"}
         except Exception as exc:
             return self.fail(context,exc)
+
+def front_view(context, objects):
+    """Show the front orthographic view of generated character(s)."""
+    from mathutils import Quaternion
+    from math import pi
+    if not objects: return
+    lo,hi=human.bounds(objects)
+    screen=getattr(context,"screen",None)
+    if not screen: return
+    for area in screen.areas:
+        if area.type!="VIEW_3D": continue
+        region=area.spaces.active.region_3d
+        if region is None: continue
+        region.view_rotation=Quaternion((1,0,0),pi/2)
+        region.view_perspective="ORTHO"
+        region.view_location=(lo+hi)/2
+        region.view_distance=max((hi-lo).length*1.4,.1)
+        area.tag_redraw()
+
+
+class FlipFacing(bpy.types.Operator):
+    bl_idname="image2fbx.flip_facing"
+    bl_label="Flip Facing 180°"
+    bl_description="Turn one selected character and its rig together without rebuilding"
+    bl_options={"REGISTER","UNDO"}
+    def execute(self,context):
+        try:
+            meshes=human.flip_character(context)
+            front_view(context,meshes)
+            self.report({"INFO"},"Character turned 180 degrees. Export Selected FBX to save corrected facing.")
+            return {"FINISHED"}
+        except Exception as exc:
+            self.report({"ERROR"},str(exc))
+            return {"CANCELLED"}
+
 
 class Orient(bpy.types.Operator):
     bl_idname="image2fbx.orient"
@@ -643,7 +691,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.6.1")
+        header.label(text="v0.6.2")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -677,6 +725,7 @@ class Panel(bpy.types.Panel):
         col.prop(s,"preview_material")
         col.prop(s,"creation_rig")
         col.prop(s,"ground")
+        col.prop(s,"facing")
         col.prop(s,"smoothing",slider=True)
         if s.quality=="DETAIL":
             wrap_label(quality,"High detail takes longer on Intel CPU.",width,icon="INFO")
@@ -732,6 +781,7 @@ class Panel(bpy.types.Panel):
         result.operator("image2fbx.textured_preview",icon="MATERIAL")
         tools=result.column(align=True)
         tools.enabled=not s.busy and context.mode=="OBJECT"
+        tools.operator("image2fbx.flip_facing",icon="ORIENTATION_GLOBAL")
         tools.operator("image2fbx.orient",icon="ORIENTATION_GLOBAL")
         tools.operator("image2fbx.rig",text="Create Fitted Humanoid Rig",icon="ARMATURE_DATA")
         tools.operator("image2fbx.pose_controls",icon="POSE_HLT")
@@ -754,7 +804,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,TexturedPreview,SelectSource,Generate,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)
+classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)
 def register():
     global _previews
     _previews=bpy.utils.previews.new()

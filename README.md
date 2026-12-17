@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.6.1
+# Image to Model FBX — Human Character Edition 0.6.2
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,7 +20,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.6.1.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.6.2.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
 
@@ -61,6 +61,14 @@ The automatic workflow now switches the viewport to Material Preview when **Show
 For near-frontal T-poses, a narrow bilateral arm band in the mesh silhouette triggers a specialized fit for shoulder, elbow, wrist, hand, spine and bilateral leg joint placement. The root is placed near the feet. This is a heuristic for horizontally extended arms, not an automatic reposing system. Arms-down characters retain the previous fitter. The texture is still reconstructed by TripoSR, and more geometry resolution cannot recreate missing facial details. Use the original high-resolution full-body image, rather than a screenshot or thumbnail, with a neutral background and uncropped hands and feet. Inspect the material preview before deciding whether an output needs geometry repair.
 
 Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_t_pose.py`.
+
+## Forward-facing correction (0.6.2)
+
+Creation settings include **Facing direction**: Auto (default), Keep or Reverse. Auto compares the depth of both shoe silhouettes with the ankles after axis conversion, rotates a confidently backward-facing mesh 180° around Z before rigging and export, and otherwise retains the nominal orientation. Ambiguous cases are reported as unverified. Auto is skipped when a custom XYZ correction is nonzero. Reverse explicitly turns the result 180° before bone fitting. Generation finishes in front orthographic view (-Y, Z up) so the view itself doesn't accidentally show the back.
+
+For an existing result select one mesh or its associated armature in Object Mode and click **Flip Facing 180°**. This turns the character and its rig together, preserves their relative transforms, and does not overwrite the old FBX. Export Selected FBX to a new file to keep the correction. If the original rig was fitted backward, regenerate with Reverse for better anatomical fitting. The shoe-depth heuristic may be unreliable for unusual shoes, occluded feet or non-frontal poses, so it is not a guarantee of facing direction.
+
+Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_facing.py`.
 
 ## Model choices and limitations
 

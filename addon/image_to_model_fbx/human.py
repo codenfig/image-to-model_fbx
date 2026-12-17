@@ -51,6 +51,75 @@ def orient(context, objects, angles, ground=True, height=0):
     context.view_layer.update()
 
 
+def facing_from_feet(objects):
+    """Conservative depth cue: both shoes must extend beyond both ankles.
+
+    Blender's front view faces the model from -Y. Returns "FORWARD",
+    "BACKWARD", or "UNKNOWN" (no reliable bilateral cue).
+    """
+    import numpy as np
+    samples=np.array([tuple(obj.matrix_world @ v.co) for obj in objects for v in obj.data.vertices])
+    if len(samples)<40: return "UNKNOWN"
+    lo,hi=samples.min(axis=0),samples.max(axis=0)
+    h=hi[2]-lo[2]
+    if h<1e-6: return "UNKNOWN"
+    z=(samples[:,2]-lo[2])/h
+    center=(lo[0]+hi[0])/2
+    shift=[]
+    for sign in (-1,1):
+        side=(samples[:,0]-center)*sign>h*.012
+        foot=samples[side & (z>.012) & (z<.078),1]
+        ankle=samples[side & (z>.10) & (z<.17),1]
+        if min(len(foot),len(ankle))<8: return "UNKNOWN"
+        f=np.quantile(foot,[.05,.95])
+        a=np.quantile(ankle,[.05,.95])
+        if (f[1]-f[0]) < (a[1]-a[0])*1.18: return "UNKNOWN"
+        shift.append(float((f.mean()-a.mean())/h))
+    if min(shift)>.018: return "BACKWARD"
+    if max(shift)<-.018: return "FORWARD"
+    return "UNKNOWN"
+
+
+def correct_facing(context, objects, mode):
+    direction=facing_from_feet(objects) if mode=="AUTO" else mode
+    if direction in {"BACKWARD","REVERSE"}:
+        orient(context,objects,(0,0,180),False,0)
+        return "Reversed" if mode=="REVERSE" else "Auto-corrected using feet"
+    return "Forward by foot cue" if direction=="FORWARD" else ("Unverified; default axes retained" if mode=="AUTO" else "Source orientation retained")
+
+
+def flip_character(context):
+    """Rotate the whole selected character as one unit; keep rig/mesh relative transforms."""
+    from mathutils import Matrix
+    if context.mode!="OBJECT": raise ValueError("Switch to Object Mode first")
+    selected=list(context.selected_objects)
+    if not selected: raise ValueError("Select one character")
+    meshes=[o for o in selected if o.type=="MESH"]
+    has_rig=any(o.type=="ARMATURE" for o in selected) or any(
+        o.parent and o.parent.type=="ARMATURE" or any(m.type=="ARMATURE" and m.object for m in o.modifiers)
+        for o in meshes)
+    if has_rig:
+        arm,linked=selected_rig(context)
+        if any(o not in linked and o!=arm for o in selected):
+            raise ValueError("Select only one character, not unrelated objects")
+        parts=linked
+        roots=[arm]+[o for o in linked if o.parent!=arm]
+        if arm.parent or any(o.parent for o in roots if o!=arm):
+            raise ValueError("Use an unparented character rig")
+    else:
+        if len(meshes)!=1 or len(selected)!=1 or meshes[0].parent:
+            raise ValueError("Select exactly one unparented human mesh")
+        parts=roots=meshes
+    lo,hi=bounds(parts); center=(lo+hi)/2
+    turn=Matrix.Translation(center) @ Matrix.Rotation(math.pi,4,"Z") @ Matrix.Translation(-center)
+    matrices=[o.matrix_world.copy() for o in roots]
+    for o,matrix in zip(roots,matrices):
+        o.matrix_world=turn @ matrix
+    context.view_layer.update()
+    select_only(context,parts)
+    return parts
+
+
 def refine(objects, smoothing):
     for obj in objects:
         for face in obj.data.polygons:
