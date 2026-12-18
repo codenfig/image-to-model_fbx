@@ -121,7 +121,9 @@ def extract(context, src, selected, name):
         bm.to_mesh(obj.data)
         obj.data.update()
     except Exception:
+        mesh=obj.data
         bpy.data.objects.remove(obj, do_unlink=True)
+        if mesh.users==0: bpy.data.meshes.remove(mesh)
         raise
     finally:
         bm.free()
@@ -161,7 +163,7 @@ def hair_weights(obj, arm):
         if w < 1: head.add([v.index],1-w,"REPLACE")
         if w > 0: hair.add([v.index],w,"REPLACE")
 
-def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None, clean_proxy=True, face_labels=None, method="SCHP"):
+def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None, clean_proxy=True, face_labels=None, method="SCHP", min_faces=4):
     """Keep a full proxy underneath, extract visible shells, and offset outward.
     Width values are fractions of overall height, allowing normalized/unscaled inputs.
     """
@@ -179,7 +181,7 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None,
         raise ValueError("Invalid per-face semantic labels")
     groups=[(2,"Hair",np.flatnonzero(labels==2))]
     groups.extend((class_id,item,np.flatnonzero(labels==class_id)) for class_id,item in GARMENT_ITEMS.items())
-    groups=[(class_id,name,idx) for class_id,name,idx in groups if len(idx)>=4 and len(idx)<len(labels)*.9]
+    groups=[(class_id,name,idx) for class_id,name,idx in groups if len(idx)>=min_faces and len(idx)<len(labels)*.9]
     if not groups:
         raise ValueError("No reliable hair or garment region; original mesh retained")
     pts=[world @ v.co for v in src.data.vertices]

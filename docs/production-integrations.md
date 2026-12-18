@@ -307,3 +307,24 @@ x86-64, Blender 4.3.2, Python 3.12, including existing generation/rigging,
 synthetic CPU SCHP, Rembg, Trimesh/xatlas, template restore and the new
 separation fixture. Build and ZIP integrity passed. Intel Mac regression
 for v0.8.3 is run by the feature branch's GitHub Actions workflow.
+
+
+## 0.8.4: editable item boundaries
+
+The v0.8.3 Intel macOS workflow
+[50310171995](https://github.com/codenfig/image-to-model_fbx/actions/runs/50310171995)
+passed all 17 scripts and the extension ZIP build. v0.8.4 adds an optional
+`item_refine` module for Edit Mode face labeling and seeded connected color
+selection using the existing UV atlas. It can partition an already separated
+clothing/hair object into named independent items, keeping the complementary
+faces instead of duplicating or deleting them. Rig weights, UVs, materials,
+and supported modifiers are retained; explicit export is needed to update FBX.
+One-face manually marked accessories are allowed without changing automatic
+segmentation's minimum-area safeguard. There are no new third-party
+dependencies or license changes.
+
+The tool does not infer occluded garments or a complete underlying body.
+See the README for the selection workflow, supported texture limitations and
+template-body alternative. The new synthetic `test_item_refine.py` validates
+persistent face labels, selection, face partition, rig/UV preservation and
+multi-mesh FBX reimport. The Studio panel contract covers the new controls.

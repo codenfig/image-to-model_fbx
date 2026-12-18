@@ -54,6 +54,18 @@ try:
     settings.layered=True
     settings.production_tools=True
     addon.Panel.draw(panel,context)
+    settings.refine_items=True
+    panel.layout.calls.clear()
+    addon.Panel.draw(panel,context)
+    assert any(name=="image2fbx.apply_marked_items" for name,_,_ in panel.layout.calls)
+    context.mode="EDIT_MESH"
+    context.edit_object=bpy.context.object
+    panel.layout.calls.clear()
+    addon.Panel.draw(panel,context)
+    assert any(name=="image2fbx.grow_texture_selection" for name,_,_ in panel.layout.calls)
+    assert any(name=="image2fbx.mark_item_faces" for name,_,_ in panel.layout.calls)
+    context.mode="OBJECT"
+    settings.refine_items=False
     settings.layered=False
     settings.production_tools=False
     settings.advanced=False

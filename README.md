@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.8.3 (experimental feature branch)
+# Image to Model FBX — Human Character Edition 0.8.4 (experimental feature branch)
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -7,7 +7,9 @@ A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs
 Keep your working TripoSR environment and downloaded weights. From your existing project root:
 
 ```sh
-git pull --ff-only origin main
+git fetch origin
+git switch feature/layered-character-reconstruction
+git pull --ff-only origin feature/layered-character-reconstruction
 # Only for NEW or incomplete TripoSR environments:
 # bash scripts/setup_macos_intel.sh
 bash scripts/setup_pose_macos_intel.sh
@@ -20,7 +22,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.8.3.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.8.4.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
 
@@ -100,7 +102,7 @@ mesh is a collision proxy and real reference results must be inspected.
 
 ### Fix an already-generated fused character (0.8.3)
 
-1. Install this feature-branch version (verify **v0.8.3** in Image2FBX).
+1. Install this feature-branch version (verify **v0.8.4** or later in Image2FBX).
    Open your original Blender file or import its FBX. Switch to **Object Mode**
    and select one unseparated character mesh, not just the armature.
 2. In **Creation settings**, enable **Separate hair & clothing**, and choose
@@ -128,6 +130,46 @@ The same covered-surface collision proxy exists beneath extracted shells;
 use the template-body workflow below for an independently modeled body.
 A failed or unsupported split explicitly reports **NOT SEPARATED**; inspect
 the output status rather than assuming the legacy FBX is layered.
+
+### Refine individual garments and accessories (0.8.4)
+
+For items that still appear attached (for example, a colored vest and shirt
+combined as one upper garment), enable **Manual item refinement** in Image2FBX.
+
+1. Select the upper garment object using the individual item selector. Hide
+   other layers if needed. Enter Edit Mode with Tab and Face Select with 3
+   (not the numeric keypad).
+2. Deselect all, then select one or a few faces on the vest. Click **Grow by
+   baked texture color**. Adjust **Color tolerance** (default 0.12) and
+   repeat from seed faces if needed. Inspect the back and manually add/remove
+   faces; similar colors can belong to different items.
+3. Enter a unique name such as Vest and click **Split selected faces as new
+   item**. The complementary faces remain in the original item. In Object
+   Mode select the remainder, enter Shirt, and click **Rename selected item**.
+4. Inspect each layer independently, restore visibility and use **Export
+   Selected FBX** to write a new multi-mesh file. Prior FBX files are unchanged.
+
+For an unseparated mesh, select faces in Edit Mode; choose Hair, Outer garment,
+Upper garment, Trousers, Left shoe, Right shoe or another category in
+**Mark as** and click **Mark selected faces**. Use **Select marked faces** to
+review; mark as **Unassigned / skin** to clear mistakes. Return to Object Mode
+and click **Separate marked items**. Manual labels can include even a single
+accessory face. No parsing model or reference image is required.
+
+Use a local, single-user mesh without shape keys. Color growth uses a directly
+connected baked Principled Base Color UV image (no complex mapping or UDIMs)
+and requires at most 500,000 faces and 16 million image pixels. Manual selection
+works without a supported texture. Splitting retains the existing rig weights,
+UVs and supported Armature, Solidify and unbaked Cloth modifiers. Free a baked
+cloth cache before splitting; save a .blend backup and inspect the results.
+This partitions visible shell faces, not hidden anatomy or complete garments
+underneath overlapping clothes. Use a fitted template body and separately
+modeled garments if those missing surfaces are required.
+
+The [0.8.3 Intel macOS regression and ZIP build](https://github.com/codenfig/image-to-model_fbx/actions/runs/50310171995)
+passed all 17 scripts. The 0.8.4 local Blender regression exercises label
+editing, texture-guided face selection, precise split, UV/weight preservation,
+and FBX round-trip; the branch workflow tests Intel compatibility.
 
 ### Template-body and garment-fit tools (0.8.2)
 

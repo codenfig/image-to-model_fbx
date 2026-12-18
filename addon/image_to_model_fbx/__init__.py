@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 8, 3), "blender": (4, 2, 0),
+           "version": (0, 8, 4), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -10,7 +10,7 @@ import textwrap
 from pathlib import Path
 import bpy
 import bpy.utils.previews
-from . import human, workflow, face_detail, layers, integrations, production_tools, template_fit, layer_tools
+from . import human, workflow, face_detail, layers, integrations, production_tools, template_fit, layer_tools, item_refine
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
@@ -88,6 +88,10 @@ class Settings(bpy.types.PropertyGroup):
         ("TPOSE","T-pose regions (no AI model)","Approximate hair, torso, trousers and shoes using adjustable world-height boundaries"),
         ("MASK","Manual label mask","Use an aligned RGB palette PNG or integer NPY, including custom outer garment and accessory labels"),
     ],default="AUTO")
+    refine_items: bpy.props.BoolProperty(name="Manual item refinement",default=False)
+    refine_color_tolerance: bpy.props.FloatProperty(name="Color tolerance",min=0,max=1,default=.12,subtype="FACTOR")
+    refine_label: bpy.props.EnumProperty(name="Mark as",items=item_refine.LABEL_ITEMS,default="4")
+    refine_name: bpy.props.StringProperty(name="New item name",default="Vest",maxlen=64)
     layer_mask: bpy.props.StringProperty(name="Label mask",subtype="FILE_PATH")
     show_region_controls: bpy.props.BoolProperty(name="Adjust region boundaries",default=False)
     region_hairline: bpy.props.FloatProperty(name="Hairline (% height)",min=65,max=98,default=87)
@@ -818,7 +822,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.8.3")
+        header.label(text="v0.8.4")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -922,6 +926,7 @@ class Panel(bpy.types.Panel):
         tools.operator("image2fbx.rebind_weights",icon="MOD_VERTEX_WEIGHT")
         tools.operator("image2fbx.export",text="Export Selected FBX",icon="EXPORT")
         layer_tools.draw_items(layout,context,s,wrap_label,width)
+        item_refine.draw(layout,context,s,wrap_label,width)
         layout.prop(s,"production_tools",toggle=True)
         if s.production_tools:
             extra=layout.box()
@@ -957,7 +962,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes+template_fit.classes+layer_tools.classes
+classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes+template_fit.classes+layer_tools.classes+item_refine.classes
 def register():
     global _previews
     _previews=bpy.utils.previews.new()
