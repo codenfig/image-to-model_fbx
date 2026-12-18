@@ -107,9 +107,13 @@ def flip_character(context):
         if arm.parent or any(o.parent for o in roots if o!=arm):
             raise ValueError("Use an unparented character rig")
     else:
-        if len(meshes)!=1 or len(selected)!=1 or meshes[0].parent:
-            raise ValueError("Select exactly one unparented human mesh")
-        parts=roots=meshes
+        from .layers import expand_selection
+        parts=expand_selection(context,meshes)
+        group_ids={o.get("image2human_group") for o in parts}
+        if (not parts or any(o.type!="MESH" for o in selected) or any(o.parent for o in parts)
+                or (len(parts)!=1 and (len(group_ids)!=1 or None in group_ids))):
+            raise ValueError("Select exactly one unparented human or layered character")
+        roots=parts
     lo,hi=bounds(parts); center=(lo+hi)/2
     turn=Matrix.Translation(center) @ Matrix.Rotation(math.pi,4,"Z") @ Matrix.Translation(-center)
     matrices=[o.matrix_world.copy() for o in roots]
@@ -164,13 +168,16 @@ def joint_positions(lo, hi, landmarks):
 
 def skin_weights(obj, arm):
     """Normalize up to four proximity weights; penalize crossing body sides."""
-    lo,hi=bounds([obj])
+    proxies=[o for o in bpy.context.scene.objects if obj.get("image2human_group")
+             and o.get("image2human_group")==obj.get("image2human_group")
+             and o.get("image2human_layer")=="Body proxy"]
+    lo,hi=bounds(proxies or [obj])
     height=max(hi.z-lo.z,1e-6)
     center=(lo.x+hi.x)/2
     groups={}
     segments=[]
     for b in arm.data.bones:
-        if not b.use_deform: continue
+        if not b.use_deform or b.name == 'hair_secondary': continue
         group=obj.vertex_groups.get(b.name) or obj.vertex_groups.new(name=b.name)
         # Remove only this rig's weights; keep unrelated vertex groups.
         if len(obj.data.vertices): group.remove(list(range(len(obj.data.vertices))))

@@ -1,0 +1,8 @@
+# Separate CPython 3.10 environment; never modify .pose-venv or TripoSR.
+numpy==1.26.4
+Pillow==10.4.0
+onnxruntime==1.19.2
+trimesh==4.5.3
+xatlas==0.0.9
+# Optional background removal: pinned Rembg API used by LocalU2net.
+# Install only if needed: pip install rembg==2.0.59

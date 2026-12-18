@@ -1,0 +1,96 @@
+# Production integration audit (2026-12-18)
+
+Status: experimental opt-in adapters, not a commercial release. The baseline
+TripoSR/MediaPipe pipeline remains the default. No upstream addon, model, model
+weights, or artwork is bundled or automatically downloaded by this feature.
+Third-party addon operators are explicitly invoked by the user, not chained
+automatically: they have independent context, rig, topology, and asset requirements.
+
+## Evidence and compatibility
+
+| Project / upstream source | Code license evidence | Integration | Intel macOS findings |
+|---|---|---|---|
+| [MPFB2](https://github.com/makehumancommunity/mpfb2) ([license](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md), [manifest](https://github.com/makehumancommunity/mpfb2/blob/master/src/mpfb/blender_manifest.toml)) | GPL-3.0-or-later; bundled assets CC0 per upstream | Launches `mpfb.create_human` for manual template creation, not automatic fitting | 2.0.18 declares Blender 4.2+, no manifest platform restriction. Intel run not tested. |
+| [SCHP packaging](https://github.com/pirocheto/schp-human-parsing) / [ATR model](https://huggingface.co/pirocheto/schp-atr-18) | README/model card say MIT; original checkpoint and dataset provenance require review | Local ATR 18-class ONNX segmentation in CPU worker; own NumPy/Pillow preprocessing, no Transformers or remote Python execution | Upstream project currently requires Python 3.14 and newer PyTorch; do not install that environment on the Intel Mac. Only local exported ONNX is needed. Actual pretrained inference not tested. |
+| [GBH Tool](https://github.com/GixoXYZ/BlenderGBHTool/blob/main/blender_manifest.toml) | GPL-2.0-or-later | `gbh.hair_to_armature` for GBH-generated hair; not for arbitrary TripoSR mesh | 2.2.3 Blender 4.2+, no platform restriction declared. Not runtime-tested. |
+| [QRemeshify](https://github.com/ksami/QRemeshify/blob/main/QRemeshify/blender_manifest.toml) | GPL-3.0-or-later | `qremeshify.remesh` on user-selected copy | 1.1.0 manifest lists Windows x64, macOS ARM64, Linux x64; **excludes macOS x64**. Disabled on Intel Mac. |
+| [Mesh Data Transfer](https://github.com/maumemoli/blender/blob/master/packages/MeshDataTransfer/blender_manifest.toml) | GPL-3.0-or-later | `object.transfer_mesh_data` using upstream selection/settings | 2.1.0 manifest likewise excludes macOS x64. Disabled on Intel Mac. |
+| [Rigger](https://github.com/asu37/Rigger/blob/main/rigger/blender_manifest.toml) | GPL-3.0-or-later | `rigger.fit_markers` / `rigger.quick_rig` using upstream marker/skeleton setup | 1.2.0 declares Blender 4.2+. Optional pose model dependencies separately assessed. Not runtime-tested. |
+| [Rig Bridge](https://github.com/MondRubberduck/Rig-Bridge/blob/main/blender_manifest.toml) | GPL-3.0-or-later | `rig_bridge.detect` / `rig_bridge.auto_rig` using upstream skeleton setup | 1.2.1 declares Blender 4.2+. No manifest platform restriction; actual Intel run not tested. |
+| [VRM Add-on](https://github.com/saturday06/VRM-Addon-for-Blender/blob/main/LICENSE_MAIN.txt) | MIT OR GPL-3.0-or-later | `export_scene.vrm` opens upstream export; requires humanoid bone mapping and avatar metadata | 4.10.5 declares Blender 4.2–5.4. Actual Intel export not tested. |
+| [Rembg 2.0.59](https://pypi.org/project/rembg/2.0.59/) | MIT source; U2net model rights separate (see upstream [provenance issue](https://github.com/danielgatis/rembg/issues/837)) | Explicit background-removal operator, local `u2net.onnx`; local session subclass never downloads weights | CPython 3.10 supported by pinned release metadata; transitive dependency resolution and real model test on Intel pending. |
+| [ONNX Runtime 1.19.2](https://pypi.org/project/onnxruntime/1.19.2/#files) | MIT | Explicit CPUExecutionProvider and four threads, no GPU requirement | CPython 3.10 macOS 11+ universal2 wheel (Intel and ARM). Real CPU fixture tested on Linux x86-64, not macOS. |
+| [Trimesh 4.5.3](https://pypi.org/project/trimesh/4.5.3/) | MIT | Non-mutating topology QA: face count, component count, watertightness, winding, degenerate triangles | Pure Python wheel; NumPy required. Real fixture tested on Linux x86-64. |
+| [xatlas](https://github.com/jpcy/xatlas) / [Python bindings 0.0.9](https://pypi.org/project/xatlas/0.0.9/#files) | MIT | Secondary UV atlas on triangle meshes, original active UV retained | CPython 3.10 macOS x86_64 wheel. Real fixture tested on Linux x86-64. |
+
+SCHP preprocessing references:
+[ATR published processor configuration](https://huggingface.co/pirocheto/schp-atr-18/blob/1ddc548f48cc1435a505e565ff5f56dcfe6017e3/preprocessor_config.json)
+and [processor implementation](https://huggingface.co/pirocheto/schp-lip-20/blob/main/image_processing_schp.py).
+Uses 512x512 bilinear resizing, RGB channel order and published BGR-indexed mean/std;
+only ATR class mapping is supported. Do not substitute LIP or Pascal weights.
+
+This is a technical licensing audit, not legal clearance. GPL code can be distributed
+commercially subject to license/corresponding-source requirements; keep notices
+and review compatibility of any later vendoring. Asset packs may have different
+terms from MPFB2's bundled CC0 data. Model-card license flags do not settle
+third-party rights in pretrained weights or datasets. Review provenance and
+document the chosen model version, hash, license, and permitted use before
+shipping a commercial product. No third-party code/assets are redistributed here.
+
+## Installation (optional, separate environment)
+
+Keep your existing TripoSR and pose environments untouched. Use CPython 3.10
+on Intel macOS, then:
+
+```sh
+git fetch origin
+git switch feature/layered-character-reconstruction
+bash scripts/setup_production_macos_intel.sh
+# Optional Rembg install (may need platform-specific dependency pinning):
+# INSTALL_REMBG=1 bash scripts/setup_production_macos_intel.sh
+bash scripts/build_addon.sh
+```
+
+Install the generated ZIP from Blender Preferences → Get Extensions → Install from Disk.
+In Image2FBX, set **Production Python** to the printed
+`.production-venv/bin/python`. Obtain the ATR ONNX file (and any referenced
+external-data files) from the model repository after confirming its license/provenance;
+set **Local SCHP ATR ONNX** to that exact ONNX file. Prefer the smaller static
+INT8 export if it works with the pinned ONNX runtime; verify on your own hardware.
+Enable **Experimental layered surfaces** and regenerate a frontal subject. If parsing
+fails, falls back to the existing character with a warning. No existing FBX is overwritten.
+
+**Experimental layer limitations:** the segmentation is projected onto the reconstructed
+surface using normalized foreground bounds; the back is inferred from the same
+projection. Region selection is polygon-level, not accurate garment patterns.
+The original textured body remains a retracted collision proxy, **not a reconstructed
+unclothed anatomical body**. Hair is a separate extracted shell with an extra
+head-parented bone and blended weights; this is not strand generation. Clothing
+is a separate shell with rest-pose clearance and thickness, not physically tailored
+fabric. Garment category regions can be disconnected within one mesh. Occluded
+details, folds, body shape underneath and real animation collision remain uncertain.
+Use MPFB2 manually for a replacement template body and GBH for independent generated
+hair, or manually model/fit assets. Cloth simulation is optional, has top-region
+pinning and self-collision enabled, needs tuning and is native to BLEND, not transferred
+as simulation to FBX. FBX exports the separate shells and skin weights, not the cloth
+cache. The thickness modifier is evaluated on export.
+
+Under **Production tools**, choose any installed upstream addon. Install and enable
+it yourself through Blender's extension manager or its official repository; missing
+operators do not crash the panel. Run topology-altering tools on a copy, rebuild
+weights/UVs and rebake textures as needed. Native Trimesh QA creates a text report.
+xatlas creates a secondary UV map only for triangular meshes; it does not overwrite
+the active baked UV nor rebake textures. For Rembg, provide a local licensed
+`u2net.onnx` in the chosen model directory; it writes a new PNG and selects that
+image without immediately reconstructing it.
+
+## Verification
+
+Run `bash scripts/test_regressions.sh` with Blender available. For real CPU
+dependency fixtures, install `onnx==1.17.0` into the separate production environment
+and set `PYTHON=/path/to/.production-venv/bin/python TEST_PRODUCTION_DEPS=1`.
+These tests use deterministic synthetic geometry and a trivial generated ONNX
+network; they are not evidence of real pretrained human parsing quality, commercial
+asset suitability, or Blender 4.5 Intel/macOS runtime validation. The separately
+installed Blender extensions need their own integration smoke tests on matching
+versions and example assets.

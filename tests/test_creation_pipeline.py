@@ -114,6 +114,7 @@ try:
         settings.quality="FAST"
         settings.creation_rig=False
         settings.texture=False
+        settings.layered=True  # Missing optional parser must retain the legacy result.
         second=Job();second.filepath=str(source)
         assert second.execute(ctx)=={"RUNNING_MODAL"}
         deadline=time.monotonic()+20
@@ -123,6 +124,8 @@ try:
             time.sleep(.05)
         else: raise AssertionError("Second fixture timed out")
         assert result=={"FINISHED"},settings.status
+        assert "Layered surfaces skipped:" in settings.result_warning
+        settings.layered=False
         assert fbx.exists() and Path(settings.last_fbx)!=fbx
         args=json.loads((engine/"args.json").read_text())
         assert args[args.index("--mc-resolution")+1]=="64"

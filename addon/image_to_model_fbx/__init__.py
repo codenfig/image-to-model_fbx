@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 7, 0), "blender": (4, 2, 0),
+           "version": (0, 8, 0), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -10,7 +10,7 @@ import textwrap
 from pathlib import Path
 import bpy
 import bpy.utils.previews
-from . import human, workflow, face_detail
+from . import human, workflow, face_detail, layers, integrations, production_tools
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
@@ -81,6 +81,14 @@ class Settings(bpy.types.PropertyGroup):
         ("DETAIL","Detail","256 mesh / 2048 texture; slower on CPU"),
     ], default="BALANCED")
     creation_rig: bpy.props.BoolProperty(name="Humanoid rig", default=True, description="Generate fitted body bones, skin weights and calibrated IK controls")
+    layered: bpy.props.BoolProperty(name="Experimental layered surfaces",default=False)
+    production_python: bpy.props.StringProperty(name="Production Python",subtype="FILE_PATH")
+    schp_model: bpy.props.StringProperty(name="Local SCHP ATR ONNX",subtype="FILE_PATH")
+    rembg_models: bpy.props.StringProperty(name="Local U2net model directory",subtype="DIR_PATH")
+    clearance: bpy.props.FloatProperty(name="Garment clearance (% height)",min=0,max=3,default=.6)
+    thickness: bpy.props.FloatProperty(name="Garment thickness (% height)",min=0,max=2,default=.3)
+    cloth_physics: bpy.props.BoolProperty(name="Optional native cloth simulation",default=False)
+    production_tools: bpy.props.BoolProperty(name="Production tools",default=False)
     stage: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
     job_state: bpy.props.StringProperty(default="IDLE", options={"SKIP_SAVE"})
     pose_state: bpy.props.StringProperty(default="PENDING", options={"SKIP_SAVE"})
@@ -284,6 +292,9 @@ class Generate(bpy.types.Operator):
                             ground=s.ground,height=s.height,smoothing=s.smoothing,
                             auto_rig=s.creation_rig if self.automatic else s.auto_rig, automatic=self.automatic,
                             has_pose=bool(s.pose_python and pose_python.is_file()), sheet=s.input_mode=="SHEET")
+        self._config.update(layered=s.layered,production_python=path(s.production_python) if s.production_python else None,
+                            schp_model=path(s.schp_model) if s.schp_model else None,
+                            clearance=s.clearance/100,thickness=s.thickness/100,cloth=s.cloth_physics)
         s.last_fbx=""
         s.batch_files=""
         s.batch_done=0
@@ -325,6 +336,7 @@ class Generate(bpy.types.Operator):
         self._output=self._root/f"job_{self._index}"
         self._output.mkdir()
         self._landmarks=[]
+        self._layer_warning=""
         s=self._scene.image2fbx
         s.stage=1
         s.pose_state="PENDING"
@@ -405,8 +417,25 @@ class Generate(bpy.types.Operator):
                 self.start_reconstruction()
                 return {"RUNNING_MODAL"}
             c=self._config; mesh=self._output/"0"/"mesh.obj"
-            if self._process.returncode or not mesh.is_file():
-                self._log.seek(0); raise RuntimeError(self._log.read()[-1000:] or "No mesh generated")
+            if self._stage=="reconstruction":
+                if self._process.returncode or not mesh.is_file():
+                    self._log.seek(0); raise RuntimeError(self._log.read()[-1000:] or "No mesh generated")
+                if c.get("layered"):
+                    prepared=mesh.parent/"input.png"
+                    py=c["production_python"]; model=c["schp_model"]
+                    if py and py.is_file() and model and model.is_file() and prepared.is_file():
+                        try:
+                            self.start("Parsing hair and clothing on CPU",[str(py),str(Path(__file__).with_name("production_worker.py")),
+                                       "parse",str(prepared),str(self._output/"layers.npy"),str(model)],self._output)
+                            self._stage="layers"
+                            return {"RUNNING_MODAL"}
+                        except OSError as exc:
+                            self._layer_warning="SCHP worker could not start: "+str(exc)
+                    else:
+                        self._layer_warning="Layered surfaces skipped: configure Production Python, SCHP model and prepared reference"
+            elif self._stage=="layers" and (self._process.returncode or not (self._output/"layers.npy").is_file()):
+                self._layer_warning="SCHP parsing failed; original character retained"
+            if not mesh.is_file(): raise RuntimeError("No mesh generated")
             if context.mode!="OBJECT":
                 raise RuntimeError("Switch to Object Mode before generating")
             self._scene.image2fbx.stage=3
@@ -461,6 +490,23 @@ class Generate(bpy.types.Operator):
                         if not count: warnings.append("Facial detail skipped; reference alignment not reliable")
                 except Exception as exc:
                     warnings.append("Facial detail skipped: "+str(exc))
+            if c.get("layered"):
+                if self._layer_warning:
+                    warnings.append(self._layer_warning)
+                elif len(objects)!=1 or any(abs(v)>1e-6 for v in c["rotation"]):
+                    warnings.append("Layered surfaces skipped: requires one upright front-facing mesh")
+                else:
+                    try:
+                        import numpy as np
+                        mask=np.load(self._output/"layers.npy",allow_pickle=False)
+                        objects=layers.make_layers(context,objects[0],mask,c["clearance"],c["thickness"],c["cloth"],arm if rigged else None)
+                        warnings.append("Experimental projected layers: body is a collision proxy; inspect inferred back and clearance")
+                        if not any(o.get("image2human_layer")=="Hair" for o in objects):
+                            warnings.append("No reliable hair region detected")
+                        if not any(o.get("image2human_layer")=="Clothing" for o in objects):
+                            warnings.append("No reliable clothing region detected")
+                    except Exception as exc:
+                        warnings.append("Layered surfaces skipped: "+str(exc))
             if c["automatic"]:
                 if not self._landmarks and rigged:
                     warnings.append("Pose not verified; mesh-fitted rig is approximate")
@@ -471,7 +517,7 @@ class Generate(bpy.types.Operator):
                 target=self._source.with_name(self._source.stem+"_"+("ABCD"[self._index])+".png") if c["sheet"] else c["image"]
                 if c["sheet"]:
                     for n,obj in enumerate(objects):
-                        obj.name=f"Character {'ABCD'[self._index]}"+(f" Part {n+1}" if len(objects)>1 else "")
+                        obj.name=f"Character {'ABCD'[self._index]}"+(" "+obj["image2human_layer"] if obj.get("image2human_layer") else (f" Part {n+1}" if len(objects)>1 else ""))
                         if obj.parent and obj.parent.type=="ARMATURE":
                             obj.parent.name=f"Character {'ABCD'[self._index]} Rig"
                 dest=workflow.output_path(target)
@@ -553,7 +599,7 @@ class Orient(bpy.types.Operator):
             s=context.scene.image2fbx
             objects=[o for o in context.selected_objects if o.type=="MESH"]
             if not objects: raise ValueError("Select an unrigged mesh")
-            human.orient(context,objects,tuple(s.rotation),s.ground,s.height)
+            human.orient(context,layers.expand_selection(context,objects),tuple(s.rotation),s.ground,s.height)
             s.rotation=(0,0,0)
         except Exception as exc:
             self.report({"ERROR"},str(exc)); return {"CANCELLED"}
@@ -566,12 +612,20 @@ class Rig(bpy.types.Operator):
     def execute(self,context):
         try:
             objects=[o for o in context.selected_objects if o.type=="MESH"]
-            if len(objects)!=1: raise ValueError("Select exactly one mesh")
-            obj=objects[0]
+            if not objects: raise ValueError("Select exactly one character")
+            objects=layers.expand_selection(context,objects)
+            bodies=[o for o in objects if o.get("image2human_layer")=="Body proxy"]
+            if len(objects)!=1 and (len(bodies)!=1 or len({o.get("image2human_group") for o in objects})!=1):
+                raise ValueError("Select exactly one mesh or layered character")
+            obj=bodies[0] if bodies else objects[0]
+            if any(o.parent or any(m.type=="ARMATURE" for m in o.modifiers) for o in objects):
+                raise ValueError("Character is already parented or rigged")
             if not obj.get("image2human") and not context.scene.image2fbx.manual:
                 raise ValueError("Confirm this is a human before rigging an external mesh")
             landmarks=json.loads(obj.get("pose_json","[]"))
-            human.rig(context,obj,landmarks)
+            arm=human.rig(context,obj,landmarks)
+            if len(objects)>1:
+                layers.bind_parts(context,obj,objects,arm)
             self.report({"WARNING"},"Mesh-fitted rig; inspect bone placement and weights")
         except Exception as exc:
             self.report({"ERROR"},str(exc)); return {"CANCELLED"}
@@ -610,7 +664,10 @@ class RebindWeights(bpy.types.Operator):
             if "CTRL_root" in arm.data.bones:
                 human.controls.refresh(context,arm)
             for mesh in meshes:
-                human.skin_weights(mesh,arm)
+                if mesh.get("image2human_layer")=="Hair" and "hair_secondary" in arm.data.bones:
+                    layers.hair_weights(mesh,arm)
+                else:
+                    human.skin_weights(mesh,arm)
             human.select_only(context,meshes+[arm])
             self.report({"INFO"},"Weights recalculated. Inspect deformation in Pose Mode.")
         except Exception as exc:
@@ -671,7 +728,17 @@ class Export(bpy.types.Operator):
         if any(not o.get("image2human") for o in meshes) and not context.scene.image2fbx.manual:
             self.report({"ERROR"},"Confirm external meshes are human before export"); return {"CANCELLED"}
         selection=list(context.selected_objects); active=context.view_layer.objects.active
+        meshes=layers.expand_selection(context,meshes)
+        disabled=[]
         try:
+            # FBX transports the rest garment plus skin weights and thickness,
+            # not Blender's live cloth cache. Keep simulations in native BLEND.
+            for obj in meshes:
+                for mod in obj.modifiers:
+                    if mod.type in {"CLOTH","COLLISION"}:
+                        disabled.append((mod,mod.show_viewport,mod.show_render))
+                        mod.show_viewport=False
+                        mod.show_render=False
             export_objects=set(meshes)
             for obj in meshes:
                 export_objects.update(m.object for m in obj.modifiers if m.type=="ARMATURE" and m.object)
@@ -683,6 +750,9 @@ class Export(bpy.types.Operator):
         except Exception as exc:
             self.report({"ERROR"},str(exc));return {"CANCELLED"}
         finally:
+            for mod,viewport,render in disabled:
+                mod.show_viewport=viewport
+                mod.show_render=render
             human.select_only(context,selection)
             context.view_layer.objects.active=active
         return {"FINISHED"}
@@ -711,7 +781,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.7.0")
+        header.label(text="v0.8.0")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -749,6 +819,11 @@ class Panel(bpy.types.Panel):
         col.prop(s,"ground")
         col.prop(s,"facing")
         col.prop(s,"smoothing",slider=True)
+        col.prop(s,"layered")
+        if s.layered:
+            for name in ("production_python","schp_model","clearance","thickness","cloth_physics"):
+                col.prop(s,name)
+            wrap_label(col,"Experimental projection; use a frontal reference. Hidden anatomy is not reconstructed.",width)
         if s.quality=="DETAIL":
             wrap_label(quality,"High detail takes longer on Intel CPU.",width,icon="INFO")
         if has_image:
@@ -811,6 +886,16 @@ class Panel(bpy.types.Panel):
         tools.operator("image2fbx.edit_alignment",icon="EDITMODE_HLT")
         tools.operator("image2fbx.rebind_weights",icon="MOD_VERTEX_WEIGHT")
         tools.operator("image2fbx.export",text="Export Selected FBX",icon="EXPORT")
+        layout.prop(s,"production_tools",toggle=True)
+        if s.production_tools:
+            extra=layout.box()
+            extra.enabled=not s.busy
+            extra.prop(s,"production_python")
+            extra.prop(s,"rembg_models")
+            extra.operator("image2fbx.remove_background")
+            extra.operator("image2fbx.mesh_quality")
+            extra.operator("image2fbx.production_uv")
+            integrations.draw(layout,s.busy)
         layout.prop(s,"advanced",toggle=True,icon="TRIA_DOWN" if s.advanced else "TRIA_RIGHT")
         if s.advanced:
             col=layout.box().column()
@@ -826,7 +911,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)
+classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes
 def register():
     global _previews
     _previews=bpy.utils.previews.new()

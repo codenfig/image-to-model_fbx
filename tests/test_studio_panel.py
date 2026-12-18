@@ -51,6 +51,11 @@ try:
         settings.advanced=True
         addon.Panel.draw(panel,context)
     settings.busy=False
+    settings.layered=True
+    settings.production_tools=True
+    addon.Panel.draw(panel,context)
+    settings.layered=False
+    settings.production_tools=False
     settings.advanced=False
     settings.image=""
     panel.layout.calls.clear()
