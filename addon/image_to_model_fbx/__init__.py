@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 8, 1), "blender": (4, 2, 0),
+           "version": (0, 8, 2), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -10,7 +10,7 @@ import textwrap
 from pathlib import Path
 import bpy
 import bpy.utils.previews
-from . import human, workflow, face_detail, layers, integrations, production_tools
+from . import human, workflow, face_detail, layers, integrations, production_tools, template_fit
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
@@ -89,6 +89,9 @@ class Settings(bpy.types.PropertyGroup):
     thickness: bpy.props.FloatProperty(name="Garment thickness (% height)",min=0,max=2,default=.3)
     clean_body_proxy: bpy.props.BoolProperty(name="Clean covered body texture",default=True,description="Replace texture only under extracted hair and clothes with an approximate neutral or face-sampled material")
     cloth_physics: bpy.props.BoolProperty(name="Optional native cloth simulation",default=False)
+    body_template: bpy.props.PointerProperty(name="Body template",type=bpy.types.Object,poll=lambda self,obj: obj.type=="MESH")
+    align_template: bpy.props.BoolProperty(name="Match height and center",default=True,description="Uniformly scale and align template to reconstructed body; disable for manually aligned templates")
+    max_clearance_adjustment: bpy.props.FloatProperty(name="Max correction (% height)",min=0,max=10,default=3)
     production_tools: bpy.props.BoolProperty(name="Production tools",default=False)
     stage: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
     job_state: bpy.props.StringProperty(default="IDLE", options={"SKIP_SAVE"})
@@ -782,7 +785,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.8.1")
+        header.label(text="v0.8.2")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -896,6 +899,16 @@ class Panel(bpy.types.Panel):
             extra.operator("image2fbx.remove_background")
             extra.operator("image2fbx.mesh_quality")
             extra.operator("image2fbx.production_uv")
+            extra.separator()
+            extra.label(text="Template body & garment fit")
+            extra.prop(s,"body_template")
+            extra.prop(s,"align_template")
+            extra.operator("image2fbx.fit_template_body")
+            extra.operator("image2fbx.restore_body_proxy")
+            extra.prop(s,"clearance")
+            extra.prop(s,"max_clearance_adjustment")
+            extra.operator("image2fbx.inspect_clearance")
+            extra.operator("image2fbx.correct_clearance")
             integrations.draw(layout,s.busy)
         layout.prop(s,"advanced",toggle=True,icon="TRIA_DOWN" if s.advanced else "TRIA_RIGHT")
         if s.advanced:
@@ -912,7 +925,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes
+classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes+template_fit.classes
 def register():
     global _previews
     _previews=bpy.utils.previews.new()

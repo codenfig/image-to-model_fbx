@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.8.1 (experimental feature branch)
+# Image to Model FBX — Human Character Edition 0.8.2 (experimental feature branch)
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,7 +20,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.8.1.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.8.2.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
 
@@ -83,10 +83,10 @@ Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/te
 - [TripoSR](https://github.com/VAST-AI-Research/TripoSR): verified by the user on Intel CPU for OBJ generation; good baseline for preserving stylized clothing/hair, but may merge limbs or invent the back. Texture quality and new pipeline need real-image evaluation.
 - [MediaPipe Pose](https://pypi.org/project/mediapipe/0.10.20/): 33 landmarks, CPU-compatible wheel. Detects one dominant pose, not proof of exactly one human; poor results on occlusion and exaggerated cartoons. 2D joint estimates are not calibrated to reconstructed 3D mesh.
 - [ECON](https://github.com/YuliangXiu/ECON), [PIFuHD](https://github.com/facebookresearch/pifuhd), [SMPL-X](https://github.com/vchoutas/smplx): consider as future research backends for realistic human anatomy and clothing. Their dependencies, fitting, licenses/model access and acceleration need separate evaluation; none is bundled or integrated. Parametric realistic body priors may distort cartoon proportions.
-- No automatic retopology, face rig, fingers, cloth physics, perfect likeness or production animation guarantee. Pose-derived bones assume a frontal character; side/back poses and unusual body proportions require manual adjustments. A human image does not reveal its back.
+- No automatic retopology, face rig, fingers, pose-tested cloth simulation, perfect likeness or production animation guarantee. Pose-derived bones assume a frontal character; side/back poses and unusual body proportions require manual adjustments. A human image does not reveal its back.
 - Add-on code is GPL-3.0-or-later; external engines and weights have independent licenses. Read their terms before distributing assets or commercializing the system.
 
-## Experimental production integrations (0.8.1)
+## Experimental production integrations (0.8.2)
 
 New opt-in layered surfaces, CPU SCHP parsing, independent hair and garment
 objects by ATR semantic category, optional covered-body texture cleanup, rest-pose clearance, clothing thickness, optional native cloth, multi-mesh
@@ -98,6 +98,32 @@ because their manifests exclude this platform.
 See [the production integration audit, setup, licenses and limitations](docs/production-integrations.md).
 This is a surface projection feature, not anatomical reconstruction; the underlying
 mesh is a collision proxy and real reference results must be inspected.
+
+### Template-body and garment-fit tools (0.8.2)
+
+Generate a rigged layered character, then open **Production tools**. Prepare a
+closed, unrigged, upright MPFB2 body mesh (or another licensed
+template) in the same rest pose and proportions. Pick it in **Body template**,
+select only the layered character and click **Fit selected template body**.
+Height/center matching is optional; turn it off if you manually aligned the mesh.
+The selected template's evaluated geometry, UVs and materials are copied onto
+the existing body object and skinned to its existing rig; the template itself is
+unchanged. Use **Restore original body proxy** to recover the original mesh,
+including its texture and weights, even after saving/reopening the .blend.
+The original FBX remains unchanged until explicitly exporting a new file.
+
+**Inspect garment clearance** creates a per-garment rest-mesh vertex-distance
+report in Blender's Text Editor. **Correct garment clearance (bounded)** moves
+only vertices below the requested gap (accounting for inward Solidify thickness),
+up to **Max correction (% height)**. Large unresolved intersections are reported,
+not forced. Review the result and use Undo for garment changes; restoring the
+body proxy does not undo garment edits. This is not automatic anatomical
+inference, template morph fitting, skin texture transfer, or a guarantee against
+triangle intersections and collisions during animation.
+
+The v0.8.1 [Intel macOS regression and ZIP build](https://github.com/codenfig/image-to-model_fbx/actions/runs/50274714530)
+passed in Blender 4.3.2 and Python 3.10; the feature-branch workflow also tests
+subsequent commits.
 
 ## Development tests
 

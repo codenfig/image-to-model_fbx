@@ -10,7 +10,7 @@ automatically: they have independent context, rig, topology, and asset requireme
 
 | Project / upstream source | Code license evidence | Integration | Intel macOS findings |
 |---|---|---|---|
-| [MPFB2](https://github.com/makehumancommunity/mpfb2) ([license](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md), [manifest](https://github.com/makehumancommunity/mpfb2/blob/master/src/mpfb/blender_manifest.toml)) | GPL-3.0-or-later; bundled assets CC0 per upstream | Launches `mpfb.create_human` for manual template creation, not automatic fitting | 2.0.18 declares Blender 4.2+, no manifest platform restriction. Intel run not tested. |
+| [MPFB2](https://github.com/makehumancommunity/mpfb2) ([license](https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md), [manifest](https://github.com/makehumancommunity/mpfb2/blob/master/src/mpfb/blender_manifest.toml)) | GPL-3.0-or-later; bundled assets CC0 per upstream | Launches `mpfb.create_human` for manual template creation; v0.8.2 accepts an evaluated unrigged template mesh for reversible replacement (no automatic morph/pose fitting) | 2.0.18 declares Blender 4.2+, no manifest platform restriction. Intel run not tested. |
 | [SCHP packaging](https://github.com/pirocheto/schp-human-parsing) / [ATR model](https://huggingface.co/pirocheto/schp-atr-18) | README/model card say MIT; original checkpoint and dataset provenance require review | Local ATR 18-class ONNX segmentation in CPU worker; own NumPy/Pillow preprocessing, no Transformers or remote Python execution | Upstream project currently requires Python 3.14 and newer PyTorch; do not install that environment on the Intel Mac. Only local exported ONNX is needed. Actual pretrained inference not tested. |
 | [GBH Tool](https://github.com/GixoXYZ/BlenderGBHTool/blob/main/blender_manifest.toml) | GPL-2.0-or-later | `gbh.hair_to_armature` for GBH-generated hair; not for arbitrary TripoSR mesh | 2.2.3 Blender 4.2+, no platform restriction declared. Not runtime-tested. |
 | [QRemeshify](https://github.com/ksami/QRemeshify/blob/main/QRemeshify/blender_manifest.toml) | GPL-3.0-or-later | `qremeshify.remesh` on user-selected copy | 1.1.0 manifest lists Windows x64, macOS ARM64, Linux x64; **excludes macOS x64**. Disabled on Intel Mac. |
@@ -18,10 +18,10 @@ automatically: they have independent context, rig, topology, and asset requireme
 | [Rigger](https://github.com/asu37/Rigger/blob/main/rigger/blender_manifest.toml) | GPL-3.0-or-later | `rigger.fit_markers` / `rigger.quick_rig` using upstream marker/skeleton setup | 1.2.0 declares Blender 4.2+. Optional pose model dependencies separately assessed. Not runtime-tested. |
 | [Rig Bridge](https://github.com/MondRubberduck/Rig-Bridge/blob/main/blender_manifest.toml) | GPL-3.0-or-later | `rig_bridge.detect` / `rig_bridge.auto_rig` using upstream skeleton setup | 1.2.1 declares Blender 4.2+. No manifest platform restriction; actual Intel run not tested. |
 | [VRM Add-on](https://github.com/saturday06/VRM-Addon-for-Blender/blob/main/LICENSE_MAIN.txt) | MIT OR GPL-3.0-or-later | `export_scene.vrm` opens upstream export; requires humanoid bone mapping and avatar metadata | 4.10.5 declares Blender 4.2–5.4. Actual Intel export not tested. |
-| [Rembg 2.0.59](https://pypi.org/project/rembg/2.0.59/) | MIT source; U2net model rights separate (see upstream [provenance issue](https://github.com/danielgatis/rembg/issues/837)) | Explicit background-removal operator, local `u2net.onnx`; local session subclass never downloads weights | CPython 3.10 supported by pinned release metadata; local CPU session fixture passed on Linux; real model and Intel runtime tests pending. |
-| [ONNX Runtime 1.19.2](https://pypi.org/project/onnxruntime/1.19.2/#files) | MIT | Explicit CPUExecutionProvider and four threads, no GPU requirement | CPython 3.10 macOS 11+ universal2 wheel (Intel and ARM). Real CPU fixture tested on Linux x86-64, not macOS. |
-| [Trimesh 4.5.3](https://pypi.org/project/trimesh/4.5.3/) | MIT | Non-mutating topology QA: face count, component count, watertightness, winding, degenerate triangles | Pure Python wheel; NumPy required. Real fixture tested on Linux x86-64. |
-| [xatlas](https://github.com/jpcy/xatlas) / [Python bindings 0.0.9](https://pypi.org/project/xatlas/0.0.9/#files) | MIT | Secondary UV atlas on triangle meshes, original active UV retained | CPython 3.10 macOS x86_64 wheel. Real fixture tested on Linux x86-64. |
+| [Rembg 2.0.59](https://pypi.org/project/rembg/2.0.59/) | MIT source; U2net model rights separate (see upstream [provenance issue](https://github.com/danielgatis/rembg/issues/837)) | Explicit background-removal operator, local `u2net.onnx`; local session subclass never downloads weights | CPython 3.10 supported by pinned release metadata; local synthetic CPU session fixtures passed on Linux and Intel macOS; real model not tested. |
+| [ONNX Runtime 1.19.2](https://pypi.org/project/onnxruntime/1.19.2/#files) | MIT | Explicit CPUExecutionProvider and four threads, no GPU requirement | CPython 3.10 macOS 11+ universal2 wheel (Intel and ARM). Synthetic CPU fixtures passed on Linux x86-64 and Intel macOS. |
+| [Trimesh 4.5.3](https://pypi.org/project/trimesh/4.5.3/) | MIT | Non-mutating topology QA: face count, component count, watertightness, winding, degenerate triangles | Pure Python wheel; NumPy required. Synthetic fixture passed on Linux x86-64 and Intel macOS. |
+| [xatlas](https://github.com/jpcy/xatlas) / [Python bindings 0.0.9](https://pypi.org/project/xatlas/0.0.9/#files) | MIT | Secondary UV atlas on triangle meshes, original active UV retained | CPython 3.10 macOS x86_64 wheel. Synthetic fixture passed on Linux x86-64 and Intel macOS. |
 
 SCHP preprocessing references:
 [ATR published processor configuration](https://huggingface.co/pirocheto/schp-atr-18/blob/1ddc548f48cc1435a505e565ff5f56dcfe6017e3/preprocessor_config.json)
@@ -76,8 +76,7 @@ face pixels when a baked texture is available, or neutral gray otherwise. Visibl
 body faces and extracted shells retain original materials. Disable the option to keep
 the complete original texture. This is not skin inpainting or a body fit. Occluded
 details, folds, body shape underneath and real animation collision remain uncertain.
-Use MPFB2 manually for a replacement template body and GBH for independent generated
-hair, or manually model/fit assets. Cloth simulation is optional, has top-region
+Use MPFB2 or another user-supplied body template with the replacement tool below, and GBH for independent generated hair, or manually model/fit assets. Cloth simulation is optional, has top-region
 pinning and self-collision enabled, needs tuning and is native to BLEND, not transferred
 as simulation to FBX. FBX exports the separate shells and skin weights, not the cloth
 cache. The thickness modifier is evaluated on export.
@@ -141,3 +140,75 @@ The geometry test now also verifies independent shoes, cloth-only physics,
 covered-face material indices, untextured source support, and cleanup opt-out.
 Version 0.8.1 extension build and ZIP integrity passed. Neither real pretrained
 model accuracy nor execution on an Intel Mac is verified by these tests.
+
+
+### Verified Intel macOS v0.8.1 (2026-12-18)
+
+[GitHub Actions run 50274714530](https://github.com/codenfig/image-to-model_fbx/actions/runs/50274714530)
+completed successfully for commit `4d47ad7144d3baba2979d6ce97579967d46ccf3a`.
+All 15 standard/optional scripts passed on the macos-15-intel runner with
+Python 3.10 and checksum-verified x86-64 Blender 4.3.2. ONNX, Trimesh, xatlas,
+and local Rembg synthetic CPU fixtures passed; extension build and ZIP
+integrity passed. The artifact is retained for 30 days by Actions. This
+supersedes the earlier wheel-resolution-only caveat for the tested version,
+not for newer Blender versions, real pretrained inference or upstream addons.
+
+## Template-body adoption and bounded garment clearance (v0.8.2)
+
+1. Generate a rigged layered character; save your .blend and inspect the rest pose.
+2. Use the installed MPFB2 tool to create a template, or import a licensed
+   standalone human mesh. Adjust the template's facing, proportions, shape,
+   and pose to match the generated character. Use an unrigged, closed,
+   consistently outward-wound body surface; remove unrelated helper meshes.
+   The operator evaluates current shape keys and non-armature modifiers.
+3. In Production tools choose **Body template**, then select only the
+   generated layered character. **Match height and center** applies a uniform
+   scale by rest-mesh height and centers X/Y and bottom Z; disable it for a
+   manually aligned template. **Fit selected template body** replaces the body
+   mesh only, preserves the body object's transform/group/rig/collision modifier,
+   retains the template's UV/materials (including object-level material
+   overrides), and assigns normalized weights to the existing skeleton.
+   The original template object and its data are untouched. Hide/move it
+   yourself after fitting if necessary. No asset is bundled.
+4. The original proxy mesh is saved as an ID reference on the body object.
+   **Restore original body proxy** swaps it back, including its original
+   material and weight data. Blender .blend save/reload and mesh rename are
+   supported. It does not undo garment changes; save a copy or use Undo. Recalculate weights if you edit or rename bones after adoption.
+5. **Inspect garment clearance** reports approximate signed rest-surface
+   vertex distance per garment, including estimated inward Solidify thickness.
+   **Correct garment clearance (bounded)** moves vertices only when below the
+   configured clearance and within the maximum displacement, and rechecks the
+   proposed positions against the body surface. The Blender Text Editor
+   report includes pre/post minimum signed gaps, corrected/residual vertex
+   counts and maximum displacement. A zero cap performs no movement.
+6. Review texture match, skeleton deformation, garment seams and motion before
+   exporting selected FBX. The generated layer group remains intact; the
+   separate source template and backup data are not part of the export.
+
+The new workflow is opt-in and does not affect automatic generation. It is not
+an MPFB2 morph or anatomical recovery algorithm: user-aligned pose/proportions
+are necessary, the template's own appearance replaces the original body
+texture, and hiding intersecting layers or transferring textures is manual.
+Adoption requires a rigged character; create the rig first if disabled during generation.
+Perform fitting in Object Mode with the rig in its rest pose or cleared pose
+transforms. Open/degenerate/inconsistently wound surfaces and unsupported
+parent/rig states are rejected; each body component must have positive volume.
+Correction targets basic rest-mesh vertices, not continuous triangle
+intersection, evaluated cloth or posed collision, and does not guarantee
+watertight garments. Correcting shared/linked/shape-key garment meshes is
+intentionally rejected; make a local single-user copy first. Real MPFB2
+assets and other third-party addon runtime workflows remain untested.
+
+### v0.8.2 local verification (2026-12-18)
+
+All 16 scripts in the full regression suite passed on Linux x86-64, Blender
+4.3.2 and Python 3.12, including the template-fit regression and optional real
+CPU dependency fixtures. A final targeted run also verifies rejection of
+unrigged groups before adoption. The new regression checks evaluated morph
+geometry, UVs, material override preservation, normalized rig weights, matching
+height and manual alignment, original template immutability, failure rollback,
+bounded correction (including a deliberately unresolved deep penetration),
+single-user checks, FBX re-import with the same part count and hair bone,
+and restoration of the original mesh and weights after save/reopen and rename.
+The v0.8.2 extension ZIP built and passed ZIP integrity checks. Its Intel
+macOS workflow runs the same suite; see GitHub Actions for the current result.
