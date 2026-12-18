@@ -18,7 +18,7 @@ automatically: they have independent context, rig, topology, and asset requireme
 | [Rigger](https://github.com/asu37/Rigger/blob/main/rigger/blender_manifest.toml) | GPL-3.0-or-later | `rigger.fit_markers` / `rigger.quick_rig` using upstream marker/skeleton setup | 1.2.0 declares Blender 4.2+. Optional pose model dependencies separately assessed. Not runtime-tested. |
 | [Rig Bridge](https://github.com/MondRubberduck/Rig-Bridge/blob/main/blender_manifest.toml) | GPL-3.0-or-later | `rig_bridge.detect` / `rig_bridge.auto_rig` using upstream skeleton setup | 1.2.1 declares Blender 4.2+. No manifest platform restriction; actual Intel run not tested. |
 | [VRM Add-on](https://github.com/saturday06/VRM-Addon-for-Blender/blob/main/LICENSE_MAIN.txt) | MIT OR GPL-3.0-or-later | `export_scene.vrm` opens upstream export; requires humanoid bone mapping and avatar metadata | 4.10.5 declares Blender 4.2–5.4. Actual Intel export not tested. |
-| [Rembg 2.0.59](https://pypi.org/project/rembg/2.0.59/) | MIT source; U2net model rights separate (see upstream [provenance issue](https://github.com/danielgatis/rembg/issues/837)) | Explicit background-removal operator, local `u2net.onnx`; local session subclass never downloads weights | CPython 3.10 supported by pinned release metadata; transitive dependency resolution and real model test on Intel pending. |
+| [Rembg 2.0.59](https://pypi.org/project/rembg/2.0.59/) | MIT source; U2net model rights separate (see upstream [provenance issue](https://github.com/danielgatis/rembg/issues/837)) | Explicit background-removal operator, local `u2net.onnx`; local session subclass never downloads weights | CPython 3.10 supported by pinned release metadata; local CPU session fixture passed on Linux; real model and Intel runtime tests pending. |
 | [ONNX Runtime 1.19.2](https://pypi.org/project/onnxruntime/1.19.2/#files) | MIT | Explicit CPUExecutionProvider and four threads, no GPU requirement | CPython 3.10 macOS 11+ universal2 wheel (Intel and ARM). Real CPU fixture tested on Linux x86-64, not macOS. |
 | [Trimesh 4.5.3](https://pypi.org/project/trimesh/4.5.3/) | MIT | Non-mutating topology QA: face count, component count, watertightness, winding, degenerate triangles | Pure Python wheel; NumPy required. Real fixture tested on Linux x86-64. |
 | [xatlas](https://github.com/jpcy/xatlas) / [Python bindings 0.0.9](https://pypi.org/project/xatlas/0.0.9/#files) | MIT | Secondary UV atlas on triangle meshes, original active UV retained | CPython 3.10 macOS x86_64 wheel. Real fixture tested on Linux x86-64. |
@@ -94,3 +94,29 @@ network; they are not evidence of real pretrained human parsing quality, commerc
 asset suitability, or Blender 4.5 Intel/macOS runtime validation. The separately
 installed Blender extensions need their own integration smoke tests on matching
 versions and example assets.
+
+### Recorded verification (Linux x86-64, Blender 4.3.2, Python 3.12)
+
+- All ten original test scripts passed (eight Blender scripts and two ordinary
+  Python scripts). The creation test now also checks the missing-model fallback;
+  the panel test exercises the optional tools panel with unavailable extensions.
+- The new layered geometry regression passed, including UV/material preservation,
+  positive synthetic garment clearance, independent hair-bone deformation without
+  body movement, normalized hair weights, cloth configuration, selection expansion,
+  and FBX round trip with three mesh objects and a shared skeleton.
+- The mocked parser contract tests and real ONNX Runtime 1.19.2 CPU,
+  Trimesh 4.5.3, xatlas 0.0.9, and Rembg 2.0.59 dependency fixtures passed.
+  The ONNX networks are generated constants, not pretrained SCHP/U2net weights.
+- Blender extension build and ZIP integrity check passed.
+- On 2026-12-18 pip successfully resolved all core pinned dependencies for
+  CPython 3.10 on macOS 11+ x86_64/universal2 using
+  `--dry-run --ignore-installed --only-binary=:all: --platform macosx_11_0_x86_64
+  --platform macosx_11_0_universal2 --python-version 3.10 --implementation cp --abi cp310`.
+  The selected core wheels were NumPy 1.26.4 (macOS x86_64), Pillow 10.4.0
+  (macOS x86_64), ONNX Runtime 1.19.2 (macOS universal2), Trimesh 4.5.3
+  (pure Python) and xatlas 0.0.9 (macOS x86_64). This verifies wheel resolution,
+  not Intel macOS execution of native code.
+- The same cross-platform binary-only resolution with optional Rembg 2.0.59
+  also succeeded (37 package wheels including macOS Intel NumPy/SciPy,
+  OpenCV, Numba/llvmlite and scikit-image, or universal/pure Python wheels).
+  Installation and execution on an Intel Mac still need validation.
