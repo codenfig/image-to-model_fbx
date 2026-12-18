@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.8.2 (experimental feature branch)
+# Image to Model FBX — Human Character Edition 0.8.3 (experimental feature branch)
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -20,7 +20,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.8.2.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.8.3.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
 
@@ -86,18 +86,48 @@ Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/te
 - No automatic retopology, face rig, fingers, pose-tested cloth simulation, perfect likeness or production animation guarantee. Pose-derived bones assume a frontal character; side/back poses and unusual body proportions require manual adjustments. A human image does not reveal its back.
 - Add-on code is GPL-3.0-or-later; external engines and weights have independent licenses. Read their terms before distributing assets or commercializing the system.
 
-## Experimental production integrations (0.8.2)
+## Production integrations and separation (0.8.3)
 
-New opt-in layered surfaces, CPU SCHP parsing, independent hair and garment
+Layered surfaces, CPU SCHP parsing, independent hair and garment
 objects by ATR semantic category, optional covered-body texture cleanup, rest-pose clearance, clothing thickness, optional native cloth, multi-mesh
-FBX, Trimesh QA and secondary xatlas UV generation. The existing generator remains
-the default. Installed production Blender add-ons can be invoked explicitly in the
+FBX, Trimesh QA and secondary xatlas UV generation. The original reconstruction engine remains intact; separation is now enabled by default in new scenes. Disable **Separate hair & clothing** for the legacy single mesh. Installed production Blender add-ons can be invoked explicitly in the
 Production tools panel. On Intel macOS QRemeshify and Mesh Data Transfer are gated
 because their manifests exclude this platform.
 
 See [the production integration audit, setup, licenses and limitations](docs/production-integrations.md).
 This is a surface projection feature, not anatomical reconstruction; the underlying
 mesh is a collision proxy and real reference results must be inspected.
+
+### Fix an already-generated fused character (0.8.3)
+
+1. Install this feature-branch version (verify **v0.8.3** in Image2FBX).
+   Open your original Blender file or import its FBX. Switch to **Object Mode**
+   and select one unseparated character mesh, not just the armature.
+2. In **Creation settings**, enable **Separate hair & clothing**, and choose
+   **T-pose regions (no AI model)** for an upright front-facing T-pose, or
+   **Auto (AI / T-pose fallback)**. Auto uses the matching original image
+   and configured SCHP ATR ONNX model when available; otherwise it tries
+   a guarded geometric T-pose split. **AI segmentation (SCHP)** requires
+   the model and never guesses. **Manual label mask** accepts an aligned
+   exact-palette RGB PNG or integer NPY for custom items.
+3. Open **Separate character items** and click **Separate selected character**.
+   This does not call TripoSR again. Adjust region boundaries before splitting
+   (hairline, shirt top, waist, shoe top and torso half-width as percentages
+   of body height). Use Blender Undo or a saved copy to retry.
+4. The panel lists the actual mesh objects; choose an item to select it
+   independently, or click the eye next to it to isolate it in the viewport.
+   Click **Show and select all items** to reveal the rest. Export Selected FBX
+   includes all pieces in the group (even temporarily isolated ones). Export
+   to a **new filename**; the old FBX is not updated by separation.
+
+The T-pose fallback estimates five broad items, not pixel-level garment or hair
+recognition; it cannot reliably identify open jackets, separate a shirt from
+a vest, long hair, accessories, or an arms-down pose. For individual layers
+such as shirt vs. vest, use the [manual mask palette and instructions](docs/production-integrations.md#manual-label-mask).
+The same covered-surface collision proxy exists beneath extracted shells;
+use the template-body workflow below for an independently modeled body.
+A failed or unsupported split explicitly reports **NOT SEPARATED**; inspect
+the output status rather than assuming the legacy FBX is layered.
 
 ### Template-body and garment-fit tools (0.8.2)
 
@@ -121,9 +151,7 @@ body proxy does not undo garment edits. This is not automatic anatomical
 inference, template morph fitting, skin texture transfer, or a guarantee against
 triangle intersections and collisions during animation.
 
-The v0.8.1 [Intel macOS regression and ZIP build](https://github.com/codenfig/image-to-model_fbx/actions/runs/50274714530)
-passed in Blender 4.3.2 and Python 3.10; the feature-branch workflow also tests
-subsequent commits.
+The v0.8.2 [Intel macOS regression and ZIP build](https://github.com/codenfig/image-to-model_fbx/actions/runs/50307946939) passed in Blender 4.3.2 and Python 3.10; the feature-branch workflow also tests subsequent commits.
 
 ## Development tests
 

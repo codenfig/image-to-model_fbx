@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 8, 2), "blender": (4, 2, 0),
+           "version": (0, 8, 3), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -10,7 +10,7 @@ import textwrap
 from pathlib import Path
 import bpy
 import bpy.utils.previews
-from . import human, workflow, face_detail, layers, integrations, production_tools, template_fit
+from . import human, workflow, face_detail, layers, integrations, production_tools, template_fit, layer_tools
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
@@ -81,7 +81,20 @@ class Settings(bpy.types.PropertyGroup):
         ("DETAIL","Detail","256 mesh / 2048 texture; slower on CPU"),
     ], default="BALANCED")
     creation_rig: bpy.props.BoolProperty(name="Humanoid rig", default=True, description="Generate fitted body bones, skin weights and calibrated IK controls")
-    layered: bpy.props.BoolProperty(name="Experimental layered surfaces",default=False)
+    layered: bpy.props.BoolProperty(name="Separate hair & clothing",default=True,description="Generate separate meshes when semantic or guarded T-pose segmentation succeeds; disable for original single-mesh output")
+    layer_source: bpy.props.EnumProperty(name="Separation method", items=[
+        ("AUTO","Auto (AI / T-pose fallback)","Try local SCHP, otherwise approximate regions for frontal T-poses"),
+        ("SCHP","AI segmentation (SCHP)","Require a configured local ATR ONNX model; report failure instead of guessing"),
+        ("TPOSE","T-pose regions (no AI model)","Approximate hair, torso, trousers and shoes using adjustable world-height boundaries"),
+        ("MASK","Manual label mask","Use an aligned RGB palette PNG or integer NPY, including custom outer garment and accessory labels"),
+    ],default="AUTO")
+    layer_mask: bpy.props.StringProperty(name="Label mask",subtype="FILE_PATH")
+    show_region_controls: bpy.props.BoolProperty(name="Adjust region boundaries",default=False)
+    region_hairline: bpy.props.FloatProperty(name="Hairline (% height)",min=65,max=98,default=87)
+    region_shirt_top: bpy.props.FloatProperty(name="Shirt top (% height)",min=45,max=90,default=76)
+    region_waist: bpy.props.FloatProperty(name="Waist (% height)",min=25,max=75,default=47)
+    region_shoe_top: bpy.props.FloatProperty(name="Shoe top (% height)",min=3,max=35,default=12)
+    region_torso_half: bpy.props.FloatProperty(name="Torso half-width (% height)",min=4,max=35,default=15)
     production_python: bpy.props.StringProperty(name="Production Python",subtype="FILE_PATH")
     schp_model: bpy.props.StringProperty(name="Local SCHP ATR ONNX",subtype="FILE_PATH")
     rembg_models: bpy.props.StringProperty(name="Local U2net model directory",subtype="DIR_PATH")
@@ -288,6 +301,9 @@ class Generate(bpy.types.Operator):
         if s.input_mode=="SHEET" and not self.automatic:
             self.report({"ERROR"},"Use GENERATE Model for character sheets")
             return {"CANCELLED"}
+        if s.layered and s.layer_source=="MASK" and s.input_mode=="SHEET":
+            self.report({"ERROR"},"Manual mask separation requires a single character image")
+            return {"CANCELLED"}
         self._scene=context.scene
         resolution, texres = QUALITY[s.quality] if self.automatic else (s.resolution,s.texture_resolution)
         self._config = dict(image=image,python=python,engine=engine,pose_python=pose_python,
@@ -296,7 +312,7 @@ class Generate(bpy.types.Operator):
                             ground=s.ground,height=s.height,smoothing=s.smoothing,
                             auto_rig=s.creation_rig if self.automatic else s.auto_rig, automatic=self.automatic,
                             has_pose=bool(s.pose_python and pose_python.is_file()), sheet=s.input_mode=="SHEET")
-        self._config.update(layered=s.layered,production_python=path(s.production_python) if s.production_python else None,
+        self._config.update(layered=s.layered,layer_source=s.layer_source,layer_mask=path(s.layer_mask) if s.layer_mask else None,regions=layer_tools.settings_regions(s),production_python=path(s.production_python) if s.production_python else None,
                             schp_model=path(s.schp_model) if s.schp_model else None,
                             clearance=s.clearance/100,thickness=s.thickness/100,cloth=s.cloth_physics,clean_proxy=s.clean_body_proxy)
         s.last_fbx=""
@@ -424,7 +440,7 @@ class Generate(bpy.types.Operator):
             if self._stage=="reconstruction":
                 if self._process.returncode or not mesh.is_file():
                     self._log.seek(0); raise RuntimeError(self._log.read()[-1000:] or "No mesh generated")
-                if c.get("layered"):
+                if c.get("layered") and c["layer_source"] in {"AUTO","SCHP"}:
                     prepared=mesh.parent/"input.png"
                     py=c["production_python"]; model=c["schp_model"]
                     if py and py.is_file() and model and model.is_file() and prepared.is_file():
@@ -436,9 +452,9 @@ class Generate(bpy.types.Operator):
                         except OSError as exc:
                             self._layer_warning="SCHP worker could not start: "+str(exc)
                     else:
-                        self._layer_warning="Layered surfaces skipped: configure Production Python, SCHP model and prepared reference"
+                        self._layer_warning="SCHP unavailable: configure Production Python, local model and prepared reference"
             elif self._stage=="layers" and (self._process.returncode or not (self._output/"layers.npy").is_file()):
-                self._layer_warning="SCHP parsing failed; original character retained"
+                self._layer_warning="SCHP parsing failed"
             if not mesh.is_file(): raise RuntimeError("No mesh generated")
             if context.mode!="OBJECT":
                 raise RuntimeError("Switch to Object Mode before generating")
@@ -495,22 +511,30 @@ class Generate(bpy.types.Operator):
                 except Exception as exc:
                     warnings.append("Facial detail skipped: "+str(exc))
             if c.get("layered"):
-                if self._layer_warning:
-                    warnings.append(self._layer_warning)
-                elif len(objects)!=1 or any(abs(v)>1e-6 for v in c["rotation"]):
-                    warnings.append("Layered surfaces skipped: requires one upright front-facing mesh")
+                if len(objects)!=1 or any(abs(v)>1e-6 for v in c["rotation"]):
+                    warnings.append("Layered surfaces skipped: NOT SEPARATED — requires one upright front-facing mesh")
                 else:
                     try:
-                        import numpy as np
-                        mask=np.load(self._output/"layers.npy",allow_pickle=False)
-                        objects=layers.make_layers(context,objects[0],mask,c["clearance"],c["thickness"],c["cloth"],arm if rigged else None,clean_proxy=c["clean_proxy"])
-                        warnings.append("Experimental projected layers: body is a collision proxy; inspect inferred back and clearance")
+                        mask=None
+                        mode=c["layer_source"]
+                        parser_error=self._layer_warning
+                        if mode=="MASK":
+                            if not c["layer_mask"]: raise ValueError("Choose a label mask")
+                            mask=layer_tools.read_mask(c["layer_mask"])
+                        elif mode in {"AUTO","SCHP"} and not parser_error:
+                            try:
+                                mask=layer_tools.read_mask(self._output/"layers.npy")
+                            except Exception as exc:
+                                parser_error="SCHP mask unavailable: "+str(exc)
+                        objects, notes=layer_tools.separate(context,objects[0],mode,mask,c["regions"],
+                            c["clearance"],c["thickness"],c["cloth"],arm if rigged else None,c["clean_proxy"],parser_error)
+                        warnings.extend(notes)
                         if not any(o.get("image2human_layer")=="Hair" for o in objects):
-                            warnings.append("No reliable hair region detected")
+                            warnings.append("No hair region detected")
                         if not any(o.get("image2human_layer")=="Clothing" for o in objects):
-                            warnings.append("No reliable clothing region detected")
+                            warnings.append("No clothing region detected")
                     except Exception as exc:
-                        warnings.append("Layered surfaces skipped: "+str(exc))
+                        warnings.append("Layered surfaces skipped: NOT SEPARATED — "+str(exc))
             if c["automatic"]:
                 if not self._landmarks and rigged:
                     warnings.append("Pose not verified; mesh-fitted rig is approximate")
@@ -734,7 +758,14 @@ class Export(bpy.types.Operator):
         selection=list(context.selected_objects); active=context.view_layer.objects.active
         meshes=layers.expand_selection(context,meshes)
         disabled=[]
+        hidden=[]
         try:
+            # The item inspector can hide layers for visual inspection;
+            # temporarily reveal them so group exports remain complete.
+            for obj in meshes:
+                if obj.hide_get():
+                    hidden.append(obj)
+                    obj.hide_set(False)
             # FBX transports the rest garment plus skin weights and thickness,
             # not Blender's live cloth cache. Keep simulations in native BLEND.
             for obj in meshes:
@@ -759,6 +790,8 @@ class Export(bpy.types.Operator):
                 mod.show_render=render
             human.select_only(context,selection)
             context.view_layer.objects.active=active
+            for obj in hidden:
+                obj.hide_set(True)
         return {"FINISHED"}
 
 class OpenOutput(bpy.types.Operator):
@@ -785,7 +818,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.8.2")
+        header.label(text="v0.8.3")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -825,9 +858,7 @@ class Panel(bpy.types.Panel):
         col.prop(s,"smoothing",slider=True)
         col.prop(s,"layered")
         if s.layered:
-            for name in ("production_python","schp_model","clearance","thickness","clean_body_proxy","cloth_physics"):
-                col.prop(s,name)
-            wrap_label(col,"Experimental projection; use a frontal reference. Hidden anatomy is not reconstructed.",width)
+            layer_tools.draw_options(col,s,wrap_label,width)
         if s.quality=="DETAIL":
             wrap_label(quality,"High detail takes longer on Intel CPU.",width,icon="INFO")
         if has_image:
@@ -890,6 +921,7 @@ class Panel(bpy.types.Panel):
         tools.operator("image2fbx.edit_alignment",icon="EDITMODE_HLT")
         tools.operator("image2fbx.rebind_weights",icon="MOD_VERTEX_WEIGHT")
         tools.operator("image2fbx.export",text="Export Selected FBX",icon="EXPORT")
+        layer_tools.draw_items(layout,context,s,wrap_label,width)
         layout.prop(s,"production_tools",toggle=True)
         if s.production_tools:
             extra=layout.box()
@@ -925,7 +957,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes+template_fit.classes
+classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes+template_fit.classes+layer_tools.classes
 def register():
     global _previews
     _previews=bpy.utils.previews.new()

@@ -1,7 +1,7 @@
 # Production integration audit (2026-12-18)
 
-Status: experimental opt-in adapters, not a commercial release. The baseline
-TripoSR/MediaPipe pipeline remains the default. No upstream addon, model, model
+Status: experimental adapters and separation, not a commercial release. The baseline
+TripoSR/MediaPipe engine remains; v0.8.3 enables guarded separation by default in new scenes. No upstream addon, model, model
 weights, or artwork is bundled or automatically downloaded by this feature.
 Third-party addon operators are explicitly invoked by the user, not chained
 automatically: they have independent context, rig, topology, and asset requirements.
@@ -57,8 +57,7 @@ In Image2FBX, set **Production Python** to the printed
 external-data files) from the model repository after confirming its license/provenance;
 set **Local SCHP ATR ONNX** to that exact ONNX file. Prefer the smaller static
 INT8 export if it works with the pinned ONNX runtime; verify on your own hardware.
-Enable **Experimental layered surfaces** and regenerate a frontal subject. If parsing
-fails, falls back to the existing character with a warning. No existing FBX is overwritten.
+Enable **Separate hair & clothing** and choose a method. Auto tries a local semantic model, then guarded T-pose geometry when appropriate. If neither works, the original character is retained with an explicit NOT SEPARATED warning. No existing FBX is overwritten.
 
 **Experimental layer limitations:** the segmentation is projected onto the reconstructed
 surface using normalized foreground bounds; the back is inferred from the same
@@ -212,3 +211,99 @@ single-user checks, FBX re-import with the same part count and hair bone,
 and restoration of the original mesh and weights after save/reopen and rename.
 The v0.8.2 extension ZIP built and passed ZIP integrity checks. Its Intel
 macOS workflow runs the same suite; see GitHub Actions for the current result.
+
+
+## v0.8.3: recover a fused single mesh
+
+The earlier versions defaulted to no layered generation and would retain the
+original mesh when the external parser was missing. v0.8.3 defaults to **Separate
+hair & clothing** on and **Auto (AI / T-pose fallback)** for new scenes.
+Existing saved scenes may retain the old disabled setting. Auto tries a
+configured local ATR model and falls back to the approximate geometry region
+split only when the mesh has suitable frontal T-pose proportions and both
+extended arms. **T-pose regions** forces the local geometry split without model
+files; **AI segmentation (SCHP)** requires a valid local model, and **Manual
+label mask** requires a mask. Unsupported or invalid separation reports
+**NOT SEPARATED** rather than claiming separate meshes. The original mesh may
+still export successfully with that warning. Disable separation for the original
+single-mesh generation behavior.
+
+The **Separate selected character** operator can process an existing original
+mesh (including a compatible imported FBX) without reconstruction. Select one
+mesh in Object Mode, clear poses or choose Rest Position, and ensure the mesh
+has local single-user data without shape keys or non-armature modifiers.
+Apply non-uniform or mirrored scale before separating. A compatible generated
+rig receives the hair-secondary bone; other rigs without a head bone retain
+existing skin weights. When using SCHP with an existing mesh, choose the same
+single-character source image first. The previous FBX is never rewritten
+automatically; use **Export Selected FBX** with a new filename.
+
+The **Separate character items** panel shows distinct objects, selection and
+temporary isolation. Show and select all items to restore the whole group.
+Group FBX export temporarily reveals isolated parts, exports them together,
+and restores isolation. This is object-level separation of extracted visible
+surface regions, not hidden anatomy or physically layered garment patterns.
+Height-based boundaries for T-pose splitting default to hairline 87%, shirt
+top 76%, waist 47%, shoe top 12%, torso half-width 15% of body height. Adjust
+if necessary on a copy and inspect front/back; these are heuristic defaults.
+The five expected groups are hair, upper garment, trousers, left shoe, right
+shoe. The semantic mask also supports skirt, dress, belt, hat, glasses, bag
+and scarf, and manual labels can add outer garment and generic accessory.
+A category may contain disconnected pieces, and overlapping invisible layers
+cannot be reconstructed accurately from one image. The body proxy still
+requires template replacement for independent anatomy.
+
+### Manual label mask
+
+Create a PNG with the same framing as the single front reference: paint large
+flat regions using the precise RGB colors below, no antialiasing or JPEG
+compression. Black or transparent pixels mean background. Paint the whole
+visible human, including non-extracted skin/face; otherwise foreground bounds
+will not match. You can instead provide a 2D integer NPY with label values
+0–19; 18 and 19 are manual-only (not SCHP classes). Limit to 4,194,304 pixels.
+Use **Manual label mask**, select the PNG or NPY, then generate a single image
+or run separation on one existing mesh. The mask maps to the frontal mesh
+projection, including inferred back; it cannot infer shirt geometry hidden
+under a vest.
+
+| Label | Region | RGB (hex) |
+|---|---|---|
+| 0 | Background | #000000 |
+| 1 | Hat | #800000 |
+| 2 | Hair | #0000FF |
+| 3 | Glasses | #8000FF |
+| 4 | Upper garment | #FF0000 |
+| 5 | Skirt | #FF0080 |
+| 6 | Trousers | #00FF00 |
+| 7 | Dress | #FF8000 |
+| 8 | Belt | #008080 |
+| 9 | Left shoe | #FFFF00 |
+| 10 | Right shoe | #FF00FF |
+| 11 | Face (skin retained) | #FFC8A0 |
+| 12 | Left leg (skin retained) | #80FF00 |
+| 13 | Right leg (skin retained) | #008000 |
+| 14 | Left arm (skin retained) | #FF8080 |
+| 15 | Right arm (skin retained) | #80FFFF |
+| 16 | Bag | #804000 |
+| 17 | Scarf | #00FFFF |
+| 18 | Outer garment (manual) | #0080FF |
+| 19 | Accessory (manual) | #FFFFFF |
+
+T-pose splitting is an intentionally bounded heuristic and does not replace
+real image parsing for unusual poses or complex clothing. The user can
+isolate the body and adopt an independently modeled template with v0.8.2
+tools. Do not claim true anatomical reconstruction based on cut surfaces.
+
+
+The preceding v0.8.2 Intel macOS [workflow run 50307946939](https://github.com/codenfig/image-to-model_fbx/actions/runs/50307946939)
+passed all 16 scripts and the extension ZIP build. The v0.8.3 suite adds a
+connected T-pose mesh fixture, separate piece selection/isolation and complete
+group export, manual palette accessories including inner/outer garment labels,
+explicit failure status, and default no-model generation through a fake engine.
+No synthetic test verifies real stylized photographic segmentation accuracy.
+
+Local v0.8.3: all 17 standard/optional regression scripts passed under Linux
+x86-64, Blender 4.3.2, Python 3.12, including existing generation/rigging,
+synthetic CPU SCHP, Rembg, Trimesh/xatlas, template restore and the new
+separation fixture. Build and ZIP integrity passed. Intel Mac regression
+for v0.8.3 is run by the feature branch's GitHub Actions workflow.

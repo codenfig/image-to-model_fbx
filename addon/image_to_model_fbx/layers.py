@@ -8,11 +8,12 @@ from mathutils.bvhtree import BVHTree
 from . import human
 
 GARMENT_ITEMS = {
-    4: "Upper garment", 5: "Skirt", 6: "Trousers", 7: "Dress",
-    8: "Belt", 9: "Left shoe", 10: "Right shoe", 17: "Scarf",
+    1: "Hat", 3: "Glasses", 4: "Upper garment", 5: "Skirt", 6: "Trousers", 7: "Dress",
+    8: "Belt", 9: "Left shoe", 10: "Right shoe", 16: "Bag", 17: "Scarf",
+    18: "Outer garment", 19: "Accessory",
 }
 GARMENTS = tuple(GARMENT_ITEMS)
-CLOTH_ITEMS = {4, 5, 6, 7, 17}
+CLOTH_ITEMS = {4, 5, 6, 7, 17, 18}
 
 
 def proxy_color(obj, labels):
@@ -53,8 +54,8 @@ def classify(obj, mask):
     """Orthographic mapping by full foreground bounds; unseen back is inferred.
     Class 0/background remains on the original body. Require plausible coverage.
     """
-    if mask.ndim != 2 or min(mask.shape) < 8 or mask.dtype.kind not in "ui" or mask.min() < 0 or mask.max() > 17:
-        raise ValueError("Expected an ATR integer label mask")
+    if mask.ndim != 2 or min(mask.shape) < 8 or mask.dtype.kind not in "ui" or mask.min() < 0 or mask.max() > 19:
+        raise ValueError("Expected an integer label mask (0–19)")
     ys, xs = np.nonzero(mask)
     if len(xs) < 30 or np.ptp(xs) < 4 or np.ptp(ys) < 4:
         raise ValueError("SCHP detected no usable foreground")
@@ -65,6 +66,45 @@ def classify(obj, mask):
     x = np.clip(np.rint(xs.min() + (centers[:,0]-lo.x)/(hi.x-lo.x)*np.ptp(xs)).astype(int),0,mask.shape[1]-1)
     y = np.clip(np.rint(ys.min() + (hi.z-centers[:,2])/(hi.z-lo.z)*np.ptp(ys)).astype(int),0,mask.shape[0]-1)
     return mask[y,x]
+
+
+def classify_tpose(obj, hairline=.87, waist=.47, shoe_top=.12, shirt_top=.76, torso_half=.15):
+    """Geometry-only region estimates for upright frontal T-poses.
+
+    This does not recognize clothing from texture and is not a semantic model.
+    Reject narrow/no-arm silhouettes rather than cut arbitrary bodies.
+    All boundaries are measured as fractions of world-space character height.
+    """
+    if not (.03 <= shoe_top < waist < shirt_top < hairline < .99 and .04 <= torso_half <= .35):
+        raise ValueError("Region boundaries must satisfy shoes < waist < shirt top < hairline")
+    verts=np.array([tuple(obj.matrix_world @ v.co) for v in obj.data.vertices],dtype=float)
+    if len(verts)<40 or not np.isfinite(verts).all() or not len(obj.data.polygons):
+        raise ValueError("T-pose regions require a detailed finite human mesh")
+    lo,hi=verts.min(axis=0),verts.max(axis=0)
+    h=hi[2]-lo[2]
+    if h<1e-6 or (hi[0]-lo[0])/h<.65 or (hi[1]-lo[1])/h>.55:
+        raise ValueError("Geometry fallback needs an upright frontal T-pose, not an arms-down or side-view model")
+    cx=(hi[0]+lo[0])/2
+    xx=(verts[:,0]-cx)/h
+    zz=(verts[:,2]-lo[2])/h
+    for side in (-1,1):
+        arm_points=zz[xx*side>.30]
+        if len(arm_points)<4 or np.count_nonzero((arm_points>.53)&(arm_points<.86))<max(4,len(arm_points)*.7):
+            raise ValueError("Geometry fallback could not find both extended arms")
+    centers=np.array([tuple(obj.matrix_world @ p.center) for p in obj.data.polygons])
+    x=(centers[:,0]-cx)/h; z=(centers[:,2]-lo[2])/h
+    labels=np.full(len(centers),14,dtype=np.uint8)
+    labels[(z>=shirt_top)&(z<hairline)&(np.abs(x)<.23)]=11
+    labels[z>=hairline]=2
+    labels[(z>=waist)&(z<shirt_top)&(np.abs(x)<=torso_half)]=4
+    labels[(z>=shoe_top)&(z<waist)&(np.abs(x)<.30)]=6
+    labels[(z<shoe_top)&(x>=0)]=9
+    labels[(z<shoe_top)&(x<0)]=10
+    # The fallback promises separate parts only if the mesh supports all five.
+    if any(np.count_nonzero(labels==k)<4 for k in (2,4,6,9,10)):
+        raise ValueError("T-pose regions did not produce all five expected items; adjust cut boundaries or use a mask")
+    return labels
+
 
 def extract(context, src, selected, name):
     """Clone selected polygons while preserving loop UVs, attributes and weights."""
@@ -121,18 +161,33 @@ def hair_weights(obj, arm):
         if w < 1: head.add([v.index],1-w,"REPLACE")
         if w > 0: hair.add([v.index],w,"REPLACE")
 
-def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None, clean_proxy=True):
+def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None, clean_proxy=True, face_labels=None, method="SCHP"):
     """Keep a full proxy underneath, extract visible shells, and offset outward.
     Width values are fractions of overall height, allowing normalized/unscaled inputs.
     """
     if src.get("image2human_group"): raise ValueError("Character already has layers")
-    labels=classify(src,mask)
+    if src.data.users != 1 or src.data.shape_keys or src.library or src.data.library:
+        raise ValueError("Separate a local single-user mesh without shape keys")
+    world=src.matrix_world.copy()
+    scales=world.to_scale()
+    if min(scales)<1e-8 or max(scales)-min(scales)>max(scales)*1e-4 or world.to_3x3().determinant()<=0:
+        raise ValueError("Apply non-uniform or mirrored object scale before separating")
+    inv=world.inverted()
+    normal_matrix=inv.to_3x3().transposed()
+    labels=classify(src,mask) if face_labels is None else np.asarray(face_labels)
+    if labels.shape!=(len(src.data.polygons),) or labels.dtype.kind not in "ui" or labels.min()<0 or labels.max()>19:
+        raise ValueError("Invalid per-face semantic labels")
     groups=[(2,"Hair",np.flatnonzero(labels==2))]
     groups.extend((class_id,item,np.flatnonzero(labels==class_id)) for class_id,item in GARMENT_ITEMS.items())
     groups=[(class_id,name,idx) for class_id,name,idx in groups if len(idx)>=4 and len(idx)<len(labels)*.9]
     if not groups:
         raise ValueError("No reliable hair or garment region; original mesh retained")
-    lo,hi=human.bounds([src]); h=hi.z-lo.z
+    pts=[world @ v.co for v in src.data.vertices]
+    h=max(v.z for v in pts)-min(v.z for v in pts)
+    if h<1e-6: raise ValueError("Invalid character height")
+    # Build one body surface tree for all garment classes.
+    tree=BVHTree.FromPolygons(pts,[list(p.vertices) for p in src.data.polygons])
+    local_scale=float(scales[0])
     parts=[]
     original_coords=[v.co.copy() for v in src.data.vertices]
     had_hair=arm is not None and "hair_secondary" in arm.data.bones
@@ -147,12 +202,15 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None,
             parts.append(part)
             part["image2human_layer"]="Hair" if class_id==2 else "Clothing"
             part["image2human_item"]=name
-            part["image2human_atr_class"]=class_id
+            part["image2human_label"]=class_id
+            if class_id<=17: part["image2human_atr_class"]=class_id
             part["image2human_group"]=uid
+            part["image2human_layer_method"]=method
+            part["image2human"]=True
             if class_id==2:
                 normals=[v.normal.copy() for v in part.data.vertices]
                 for v,normal in zip(part.data.vertices,normals):
-                    v.co += normal * (h*.003)
+                    v.co=inv @ (world @ v.co+(normal_matrix @ normal).normalized()*(h*.003))
                 part.data.update()
                 if arm is not None:
                     add_hair_bone(context,arm,part)
@@ -160,29 +218,27 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None,
             else:
                 # Offset from the original body along surface normals; nearest
                 # surface check provides bounded rest-pose clearance correction.
-                points=[v.co.copy() for v in src.data.vertices]
-                faces=[list(p.vertices) for p in src.data.polygons]
-                tree=BVHTree.FromPolygons(points,faces)
                 gap=h*clearance; thick=h*thickness
                 normals=[v.normal.copy() for v in part.data.vertices]
                 for v,normal in zip(part.data.vertices,normals):
-                    v.co += normal * (gap+thick)
-                    near,normal,_,dist=tree.find_nearest(v.co)
-                    if near is not None and (v.co-near).dot(normal)<gap+thick:
-                        v.co=near+normal*(gap+thick)
+                    point=world @ v.co+(normal_matrix @ normal).normalized()*(gap+thick)
+                    near,normal,_,dist=tree.find_nearest(point)
+                    if near is not None and (point-near).dot(normal)<gap+thick:
+                        point=near+normal*(gap+thick)
+                    v.co=inv @ point
                 part.data.update()
                 if cloth and class_id in CLOTH_ITEMS:
                     pin=part.vertex_groups.new(name="Garment pins")
-                    top=max(v.co.z for v in part.data.vertices)
-                    bot=min(v.co.z for v in part.data.vertices)
-                    pinned=[v.index for v in part.data.vertices if v.co.z>=top-(top-bot)*.10]
+                    zs=[(world @ v.co).z for v in part.data.vertices]
+                    top,bot=max(zs),min(zs)
+                    pinned=[i for i,z in enumerate(zs) if z>=top-(top-bot)*.10]
                     if pinned: pin.add(pinned,1.,"REPLACE")
                     mod=part.modifiers.new("Optional cloth","CLOTH")
                     mod.settings.vertex_group_mass=pin.name
                     mod.collision_settings.use_self_collision=True
                 if thick>0:
                     mod=part.modifiers.new("Clothing thickness","SOLIDIFY")
-                    mod.thickness=thick; mod.offset=-1
+                    mod.thickness=thick/local_scale; mod.offset=-1
         # Keep closed source topology for collision; retract interior vertices
         # beneath extracted regions to reduce z-fighting, not invent anatomy.
         # At semantic boundaries keep the original positions.
@@ -199,7 +255,7 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None,
         normals=[v.normal.copy() for v in src.data.vertices]
         for v,n in zip(src.data.vertices,normals):
             if total[v.index] and use[v.index]==total[v.index]:
-                v.co -= n * min(h*.008,h*max(clearance,.003))
+                v.co=inv @ (world @ v.co-(normal_matrix @ n).normalized()*min(h*.008,h*max(clearance,.003)))
         if clean_proxy:
             color = proxy_color(src, labels)
             proxy_mat = bpy.data.materials.new("Covered body proxy")
@@ -238,6 +294,8 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None,
         raise
     src["image2human_group"]=uid
     src["image2human_layer"]="Body proxy"
+    src["image2human_layer_method"]=method
+    src["image2human"]=True
     src.name += " Body"
     return [src]+parts
 

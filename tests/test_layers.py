@@ -11,7 +11,7 @@ from image_to_model_fbx import layers, production_tools, integrations, human
 
 addon.register()
 try:
-    assert not bpy.context.scene.image2fbx.layered
+    assert bpy.context.scene.image2fbx.layered
     for o in list(bpy.data.objects): bpy.data.objects.remove(o,do_unlink=True)
     # Capped ring mesh representing a stylized silhouette (not a real human).
     n=16; verts=[]; faces=[]

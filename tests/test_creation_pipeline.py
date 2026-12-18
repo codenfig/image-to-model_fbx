@@ -79,6 +79,7 @@ try:
         )
         addon.workflow.output_path=lambda image: original_output(image,folder=root/"export")
         settings=bpy.context.scene.image2fbx
+        settings.layered=False
         settings.engine=str(engine)
         settings.python=shutil.which("python3")
         settings.quality="DETAIL"
@@ -114,6 +115,7 @@ try:
         settings.quality="FAST"
         settings.creation_rig=False
         settings.texture=False
+        settings.layer_source="SCHP"
         settings.layered=True  # Missing optional parser must retain the legacy result.
         second=Job();second.filepath=str(source)
         assert second.execute(ctx)=={"RUNNING_MODAL"}
