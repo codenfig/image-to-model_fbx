@@ -63,11 +63,18 @@ fails, falls back to the existing character with a warning. No existing FBX is o
 **Experimental layer limitations:** the segmentation is projected onto the reconstructed
 surface using normalized foreground bounds; the back is inferred from the same
 projection. Region selection is polygon-level, not accurate garment patterns.
-The original textured body remains a retracted collision proxy, **not a reconstructed
+The original body remains a retracted collision proxy, **not a reconstructed
 unclothed anatomical body**. Hair is a separate extracted shell with an extra
 head-parented bone and blended weights; this is not strand generation. Clothing
-is a separate shell with rest-pose clearance and thickness, not physically tailored
-fabric. Garment category regions can be disconnected within one mesh. Occluded
+is separated by ATR category (upper garment, skirt, trousers, dress, belt, left shoe,
+right shoe and scarf). Each detected category produces its own editable mesh, with
+the original baked UVs, weights and rest-pose clearance/thickness; multiple disconnected
+items of the same category may still share one mesh. Belt and shoes do not get a
+cloth modifier. **Clean covered body texture** (default on in layered mode) replaces
+only the covered proxy faces with a plain material sampled approximately from visible
+face pixels when a baked texture is available, or neutral gray otherwise. Visible
+body faces and extracted shells retain original materials. Disable the option to keep
+the complete original texture. This is not skin inpainting or a body fit. Occluded
 details, folds, body shape underneath and real animation collision remain uncertain.
 Use MPFB2 manually for a replacement template body and GBH for independent generated
 hair, or manually model/fit assets. Cloth simulation is optional, has top-region
@@ -103,7 +110,7 @@ versions and example assets.
 - The new layered geometry regression passed, including UV/material preservation,
   positive synthetic garment clearance, independent hair-bone deformation without
   body movement, normalized hair weights, cloth configuration, selection expansion,
-  and FBX round trip with three mesh objects and a shared skeleton.
+  and FBX round trip with separate hair and garment-category objects and a shared skeleton.
 - The mocked parser contract tests and real ONNX Runtime 1.19.2 CPU,
   Trimesh 4.5.3, xatlas 0.0.9, and Rembg 2.0.59 dependency fixtures passed.
   The ONNX networks are generated constants, not pretrained SCHP/U2net weights.
@@ -120,3 +127,17 @@ versions and example assets.
   also succeeded (37 package wheels including macOS Intel NumPy/SciPy,
   OpenCV, Numba/llvmlite and scikit-image, or universal/pure Python wheels).
   Installation and execution on an Intel Mac still need validation.
+
+
+### v0.8.1 regression update (2026-12-18)
+
+All 12 standard test scripts and both production dependency scripts passed under
+Linux x86-64 / Blender 4.3.2 / Python 3.12. The new end-to-end layered generation
+test drives the real modal Generate operator, runs the actual ONNX Runtime CPU
+parser in a subprocess with synthetic logits, and passes through Blender OBJ
+import, rigging, material cleanup, FBX export and FBX re-import. It verifies four
+distinct mesh objects (body, hair, upper garment, trousers) sharing one rig.
+The geometry test now also verifies independent shoes, cloth-only physics,
+covered-face material indices, untextured source support, and cleanup opt-out.
+Version 0.8.1 extension build and ZIP integrity passed. Neither real pretrained
+model accuracy nor execution on an Intel Mac is verified by these tests.

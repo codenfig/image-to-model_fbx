@@ -7,7 +7,47 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from . import human
 
-GARMENTS = (4,5,6,7,8,9,10,17)
+GARMENT_ITEMS = {
+    4: "Upper garment", 5: "Skirt", 6: "Trousers", 7: "Dress",
+    8: "Belt", 9: "Left shoe", 10: "Right shoe", 17: "Scarf",
+}
+GARMENTS = tuple(GARMENT_ITEMS)
+CLOTH_ITEMS = {4, 5, 6, 7, 17}
+
+
+def proxy_color(obj, labels):
+    """Approximate a covered surface color from visible face samples, if available.
+
+    No inferred skin texture or anatomy. Preserve the source atlas and UVs.
+    """
+    mesh = obj.data
+    indices = np.flatnonzero(labels == 11)
+    samples = []
+    uv = mesh.uv_layers.active
+    if uv and len(indices):
+        for i in indices[np.linspace(0, len(indices)-1, min(64, len(indices)), dtype=int)]:
+            face = mesh.polygons[int(i)]
+            mat = mesh.materials[face.material_index] if face.material_index < len(mesh.materials) else None
+            if not mat or not mat.use_nodes:
+                continue
+            node = next((n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE" and n.image), None)
+            if not node or not node.image.has_data:
+                continue
+            try:
+                image = node.image
+                w, h = image.size
+                if not w or not h or image.channels != 4:
+                    continue
+                u, v = np.mean([tuple(uv.data[j].uv) for j in face.loop_indices], axis=0)
+                x = min(w-1, max(0, int(u*w)))
+                y = min(h-1, max(0, int(v*h)))
+                color = tuple(image.pixels[4*(y*w+x):4*(y*w+x)+4])
+                if len(color) == 4 and color[3] > .5 and np.isfinite(color).all():
+                    samples.append(color[:3])
+            except (ValueError, RuntimeError, IndexError, OverflowError):
+                continue
+    rgb = np.clip(np.median(samples, axis=0), 0, 1) if samples else (.35, .35, .35)
+    return (*map(float, rgb), 1.)
 
 def classify(obj, mask):
     """Orthographic mapping by full foreground bounds; unseen back is inferred.
@@ -81,14 +121,15 @@ def hair_weights(obj, arm):
         if w < 1: head.add([v.index],1-w,"REPLACE")
         if w > 0: hair.add([v.index],w,"REPLACE")
 
-def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None):
+def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None, clean_proxy=True):
     """Keep a full proxy underneath, extract visible shells, and offset outward.
     Width values are fractions of overall height, allowing normalized/unscaled inputs.
     """
     if src.get("image2human_group"): raise ValueError("Character already has layers")
     labels=classify(src,mask)
-    groups=[("Hair",np.flatnonzero(labels==2)),("Clothing",np.flatnonzero(np.isin(labels,GARMENTS)))]
-    groups=[(name,idx) for name,idx in groups if len(idx)>=4 and len(idx)<len(labels)*.9]
+    groups=[(2,"Hair",np.flatnonzero(labels==2))]
+    groups.extend((class_id,item,np.flatnonzero(labels==class_id)) for class_id,item in GARMENT_ITEMS.items())
+    groups=[(class_id,name,idx) for class_id,name,idx in groups if len(idx)>=4 and len(idx)<len(labels)*.9]
     if not groups:
         raise ValueError("No reliable hair or garment region; original mesh retained")
     lo,hi=human.bounds([src]); h=hi.z-lo.z
@@ -96,14 +137,19 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None)
     original_coords=[v.co.copy() for v in src.data.vertices]
     had_hair=arm is not None and "hair_secondary" in arm.data.bones
     collision=None
+    proxy_mat=None
+    original_slots=len(src.data.materials)
+    original_indices=[f.material_index for f in src.data.polygons]
     uid=uuid.uuid4().hex
     try:
-        for name,idx in groups:
+        for class_id,name,idx in groups:
             part=extract(context,src,set(idx.tolist()),name)
             parts.append(part)
-            part["image2human_layer"]=name
+            part["image2human_layer"]="Hair" if class_id==2 else "Clothing"
+            part["image2human_item"]=name
+            part["image2human_atr_class"]=class_id
             part["image2human_group"]=uid
-            if name=="Hair":
+            if class_id==2:
                 normals=[v.normal.copy() for v in part.data.vertices]
                 for v,normal in zip(part.data.vertices,normals):
                     v.co += normal * (h*.003)
@@ -125,7 +171,7 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None)
                     if near is not None and (v.co-near).dot(normal)<gap+thick:
                         v.co=near+normal*(gap+thick)
                 part.data.update()
-                if cloth:
+                if cloth and class_id in CLOTH_ITEMS:
                     pin=part.vertex_groups.new(name="Garment pins")
                     top=max(v.co.z for v in part.data.vertices)
                     bot=min(v.co.z for v in part.data.vertices)
@@ -141,25 +187,46 @@ def make_layers(context, src, mask, clearance, thickness, cloth=False, arm=None)
         # beneath extracted regions to reduce z-fighting, not invent anatomy.
         # At semantic boundaries keep the original positions.
         covered=np.zeros(len(labels),dtype=bool)
-        for _,idx in groups: covered[idx]=True
+        for _,_,idx in groups: covered[idx]=True
         use=np.zeros(len(src.data.vertices),dtype=np.int32)
         total=np.zeros_like(use)
         for face in src.data.polygons:
             for i in face.vertices:
                 total[i]+=1
                 use[i]+=int(covered[face.index])
-        if cloth and any(p.get("image2human_layer")=="Clothing" for p in parts):
+        if any(any(m.type=="CLOTH" for m in p.modifiers) for p in parts):
             collision=src.modifiers.new("Body collision","COLLISION")
         normals=[v.normal.copy() for v in src.data.vertices]
         for v,n in zip(src.data.vertices,normals):
             if total[v.index] and use[v.index]==total[v.index]:
                 v.co -= n * min(h*.008,h*max(clearance,.003))
+        if clean_proxy:
+            color = proxy_color(src, labels)
+            proxy_mat = bpy.data.materials.new("Covered body proxy")
+            proxy_mat.diffuse_color = color
+            proxy_mat.use_nodes = True
+            proxy_mat.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = color
+            # An untextured source has no original material slot. Reserve it
+            # so the newly added proxy material is never applied to visible faces.
+            if not original_slots:
+                src.data.materials.append(None)
+            src.data.materials.append(proxy_mat)
+            slot = len(src.data.materials)-1
+            for face in src.data.polygons:
+                if covered[face.index]:
+                    face.material_index = slot
         src.data.update()
     except Exception:
         for p in parts:
             mesh=p.data
             bpy.data.objects.remove(p,do_unlink=True)
             if mesh.users==0: bpy.data.meshes.remove(mesh)
+        while len(src.data.materials)>original_slots:
+            src.data.materials.pop(index=len(src.data.materials)-1)
+        for face,index in zip(src.data.polygons,original_indices):
+            face.material_index=index
+        if proxy_mat and proxy_mat.users==0:
+            bpy.data.materials.remove(proxy_mat)
         for vertex,position in zip(src.data.vertices,original_coords): vertex.co=position
         src.data.update()
         if collision: src.modifiers.remove(collision)

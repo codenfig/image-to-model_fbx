@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 8, 0), "blender": (4, 2, 0),
+           "version": (0, 8, 1), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -87,6 +87,7 @@ class Settings(bpy.types.PropertyGroup):
     rembg_models: bpy.props.StringProperty(name="Local U2net model directory",subtype="DIR_PATH")
     clearance: bpy.props.FloatProperty(name="Garment clearance (% height)",min=0,max=3,default=.6)
     thickness: bpy.props.FloatProperty(name="Garment thickness (% height)",min=0,max=2,default=.3)
+    clean_body_proxy: bpy.props.BoolProperty(name="Clean covered body texture",default=True,description="Replace texture only under extracted hair and clothes with an approximate neutral or face-sampled material")
     cloth_physics: bpy.props.BoolProperty(name="Optional native cloth simulation",default=False)
     production_tools: bpy.props.BoolProperty(name="Production tools",default=False)
     stage: bpy.props.IntProperty(default=0, options={"SKIP_SAVE"})
@@ -294,7 +295,7 @@ class Generate(bpy.types.Operator):
                             has_pose=bool(s.pose_python and pose_python.is_file()), sheet=s.input_mode=="SHEET")
         self._config.update(layered=s.layered,production_python=path(s.production_python) if s.production_python else None,
                             schp_model=path(s.schp_model) if s.schp_model else None,
-                            clearance=s.clearance/100,thickness=s.thickness/100,cloth=s.cloth_physics)
+                            clearance=s.clearance/100,thickness=s.thickness/100,cloth=s.cloth_physics,clean_proxy=s.clean_body_proxy)
         s.last_fbx=""
         s.batch_files=""
         s.batch_done=0
@@ -499,7 +500,7 @@ class Generate(bpy.types.Operator):
                     try:
                         import numpy as np
                         mask=np.load(self._output/"layers.npy",allow_pickle=False)
-                        objects=layers.make_layers(context,objects[0],mask,c["clearance"],c["thickness"],c["cloth"],arm if rigged else None)
+                        objects=layers.make_layers(context,objects[0],mask,c["clearance"],c["thickness"],c["cloth"],arm if rigged else None,clean_proxy=c["clean_proxy"])
                         warnings.append("Experimental projected layers: body is a collision proxy; inspect inferred back and clearance")
                         if not any(o.get("image2human_layer")=="Hair" for o in objects):
                             warnings.append("No reliable hair region detected")
@@ -517,7 +518,7 @@ class Generate(bpy.types.Operator):
                 target=self._source.with_name(self._source.stem+"_"+("ABCD"[self._index])+".png") if c["sheet"] else c["image"]
                 if c["sheet"]:
                     for n,obj in enumerate(objects):
-                        obj.name=f"Character {'ABCD'[self._index]}"+(" "+obj["image2human_layer"] if obj.get("image2human_layer") else (f" Part {n+1}" if len(objects)>1 else ""))
+                        obj.name=f"Character {'ABCD'[self._index]}"+(" "+obj.get("image2human_item",obj["image2human_layer"]) if obj.get("image2human_layer") else (f" Part {n+1}" if len(objects)>1 else ""))
                         if obj.parent and obj.parent.type=="ARMATURE":
                             obj.parent.name=f"Character {'ABCD'[self._index]} Rig"
                 dest=workflow.output_path(target)
@@ -781,7 +782,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.8.0")
+        header.label(text="v0.8.1")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -821,7 +822,7 @@ class Panel(bpy.types.Panel):
         col.prop(s,"smoothing",slider=True)
         col.prop(s,"layered")
         if s.layered:
-            for name in ("production_python","schp_model","clearance","thickness","cloth_physics"):
+            for name in ("production_python","schp_model","clearance","thickness","clean_body_proxy","cloth_physics"):
                 col.prop(s,name)
             wrap_label(col,"Experimental projection; use a frontal reference. Hidden anatomy is not reconstructed.",width)
         if s.quality=="DETAIL":

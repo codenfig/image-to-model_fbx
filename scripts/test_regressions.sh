@@ -13,6 +13,7 @@ for test in blender_smoke test_creation_pipeline test_face_detail test_facing te
 done
 if [[ "${TEST_PRODUCTION_DEPS:-0}" == 1 ]]; then
   "$PYTHON" tests/test_production_dependencies.py
+  IMAGE2FBX_TEST_PYTHON="$(command -v "$PYTHON")" "$BLENDER" -b --factory-startup --python-exit-code 1 --python tests/test_layered_pipeline.py
 fi
 
 if [[ "${TEST_REMBG:-0}" == 1 ]]; then
