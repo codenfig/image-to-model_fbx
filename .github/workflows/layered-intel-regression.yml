@@ -1,0 +1,66 @@
+name: Layered character Intel macOS regression
+
+on:
+  push:
+    branches:
+      - feature/layered-character-reconstruction
+
+permissions:
+  contents: read
+
+jobs:
+  intel-macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          architecture: x64
+      - name: Verify architecture and install CPU dependencies
+        run: |
+          test "$(uname -m)" = x86_64
+          python -c 'import platform; assert platform.machine()=="x86_64"'
+          python -m pip install --only-binary=:all: -r requirements-production-intel.txt onnx==1.17.0 rembg==2.0.59
+          python -m pip check
+      - name: Download and verify official Intel Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://download.blender.org/release/Blender4.3
+          filename=blender-4.3.2-macos-x64.dmg
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output "$filename" "$base/$filename"
+          curl --fail --location --retry 3 --output blender.sha256 "$base/blender-4.3.2.sha256"
+          grep -E " [*]?blender-4[.]3[.]2-macos-x64[.]dmg$" blender.sha256 > selected.sha256
+          test "$(wc -l < selected.sha256)" -eq 1
+          shasum -a 256 -c selected.sha256
+          mount="$RUNNER_TEMP/blender-mount"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$filename"
+          ditto "$mount/Blender.app" "$RUNNER_TEMP/Blender.app"
+          hdiutil detach "$mount"
+          executable="$RUNNER_TEMP/Blender.app/Contents/MacOS/Blender"
+          file "$executable"
+          lipo -verify_arch x86_64 "$executable"
+          "$executable" --version
+          echo "BLENDER=$executable" >> "$GITHUB_ENV"
+      - name: Run full regression including ONNX and Rembg
+        env:
+          TEST_PRODUCTION_DEPS: '1'
+          TEST_REMBG: '1'
+        run: |
+          PYTHON="$(command -v python)" bash scripts/test_regressions.sh
+      - name: Build and verify extension ZIP
+        run: |
+          bash scripts/build_addon.sh
+          unzip -t addon/image_to_model_fbx/image_to_model_fbx-*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-to-model-fbx-intel-regression-build
+          path: addon/image_to_model_fbx/image_to_model_fbx-*.zip
+          if-no-files-found: error
+          retention-days: 30
