@@ -45,7 +45,7 @@ jobs:
           hdiutil detach "$mount"
           executable="$RUNNER_TEMP/Blender.app/Contents/MacOS/Blender"
           file "$executable"
-          lipo -verify_arch x86_64 "$executable"
+          lipo "$executable" -verify_arch x86_64
           "$executable" --version
           echo "BLENDER=$executable" >> "$GITHUB_ENV"
       - name: Run full regression including ONNX and Rembg
