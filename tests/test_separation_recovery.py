@@ -159,11 +159,13 @@ try:
         mask=root/"labels.png"
         png(mask,palette[label])
         np.testing.assert_array_equal(layer_tools.read_mask(mask),label)
-        s.layer_source="MASK";s.layer_mask=str(mask)
+        s.layer_source="MASK";s.layer_mask=str(mask);s.auto_texture_items=True
         human.select_only(ctx,[manual])
         assert bpy.ops.image2fbx.separate_existing()=={"FINISHED"}
         names={o.get("image2human_item") for o in layer_tools.current_group(ctx)}
         assert {"Upper garment","Outer garment","Hair","Hat","Glasses","Bag","Left shoe","Right shoe","Trousers"}<=names,names
+        assert "Texture contrast" not in s.result_warning
+        s.auto_texture_items=False
         # An arms-down/box-like mesh must be rejected rather than silently cut.
         bpy.ops.mesh.primitive_cube_add(size=1)
         bad=ctx.object;bad.name="Not a T-pose"
@@ -208,7 +210,54 @@ try:
         assert result=={"FINISHED"} and "NOT SEPARATED" not in s.result_warning,s.result_warning
         generated=[o for o in bpy.data.objects if o not in before and o.type=="MESH"]
         verify_parts(generated)
+        original_upper_faces=next(len(o.data.polygons) for o in generated if o.get("image2human_item")=="Upper garment")
         assert Path(s.last_fbx).is_file()
+        # Opt-in automatic contrast refinement during a second real add-on
+        # generation job. The fixture engine bakes two coherent colors into
+        # its UV atlas; no manual seed selection or parser model is supplied.
+        pixels=np.empty((32,32,3),dtype=np.uint8)
+        pixels[:,:16]=(25,180,180);pixels[:,16:]=(240,190,130)
+        png(engine/"texture.png",pixels)
+        lines=[f"v {-y} {x} {z}" for x,y,z in verts]
+        # Distinct UV corners for every polygon; each face samples the color
+        # of its body-side panel.
+        tex=[]; face_lines=[]
+        for f in faces:
+            u=.25 if sum(verts[i][0] for i in f)/len(f)<0 else .75
+            indices=[]
+            for k,index in enumerate(f):
+                tex.append(f"vt {u+(.015 if k in (1,2) else -.015)} {.5+(.015 if k>=2 else -.015)}")
+                indices.append(f"{index+1}/{len(tex)}")
+            face_lines.append("f "+" ".join(indices))
+        (engine/"fixture.obj").write_text("\n".join(lines+tex+face_lines)+"\n")
+        with (engine/"run.py").open("a") as fp:
+            fp.write("shutil.copyfile(Path(__file__).with_name('texture.png'),out/'texture.png')\n")
+        s.texture=True;s.auto_texture_items=True;s.cloth_physics=False
+        s.face_detail=0
+        before=set(bpy.data.objects)
+        job=Job();job.filepath=str(source)
+        assert job.execute(bg)=={"RUNNING_MODAL"},s.status
+        deadline=time.monotonic()+60
+        while time.monotonic()<deadline:
+            result=job.modal(bg,SimpleNamespace(type="TIMER"))
+            if result in ({"FINISHED"},{"CANCELLED"}):break
+            time.sleep(.05)
+        else: raise AssertionError("Contrast generation timed out")
+        assert result=={"FINISHED"},s.result_warning
+        generated=[o for o in bpy.data.objects if o not in before and o.type=="MESH"]
+        names={o.get("image2human_item") for o in generated}
+        assert len(generated)==7 and "Upper garment B" in names,(names,s.result_warning)
+        assert "Texture contrast split upper garment" in s.result_warning
+        panels=[o for o in generated if o.get("image2human_texture_candidate")]
+        assert len(panels)==2 and all(o.data.uv_layers.active for o in panels)
+        assert panels[0].data!=panels[1].data and panels[0].parent==panels[1].parent
+        assert sum(len(o.data.polygons) for o in panels)==original_upper_faces
+        assert Path(s.last_fbx).is_file()
+        before=set(bpy.data.objects)
+        bpy.ops.import_scene.fbx(filepath=s.last_fbx)
+        imported=[o for o in bpy.data.objects if o not in before and o.type=="MESH"]
+        assert len(imported)==7 and any("Upper garment B" in o.name for o in imported)
+        print("OPT-IN AUTOMATIC CONTRAST GENERATION AND MULTI-MESH FBX ROUND TRIP PASSED")
         print("T-POSE RECOVERY, MANUAL ACCESSORIES, INDIVIDUAL SELECTION AND DEFAULT GENERATION PASSED")
 finally:
     addon.workflow.output_path=original_output

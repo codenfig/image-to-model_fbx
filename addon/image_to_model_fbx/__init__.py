@@ -1,5 +1,5 @@
 bl_info = {"name": "Image to Model FBX: Human Edition", "author": "codenfig",
-           "version": (0, 8, 4), "blender": (4, 2, 0),
+           "version": (0, 8, 5), "blender": (4, 2, 0),
            "location": "View3D > Sidebar > Image2FBX", "category": "Import-Export"}
 
 import json
@@ -10,7 +10,7 @@ import textwrap
 from pathlib import Path
 import bpy
 import bpy.utils.previews
-from . import human, workflow, face_detail, layers, integrations, production_tools, template_fit, layer_tools, item_refine
+from . import human, workflow, face_detail, layers, integrations, production_tools, template_fit, layer_tools, item_refine, auto_items
 
 AXES = [(a,a.replace("NEGATIVE_", "-"),"") for a in
         ("X","Y","Z","NEGATIVE_X","NEGATIVE_Y","NEGATIVE_Z")]
@@ -88,6 +88,7 @@ class Settings(bpy.types.PropertyGroup):
         ("TPOSE","T-pose regions (no AI model)","Approximate hair, torso, trousers and shoes using adjustable world-height boundaries"),
         ("MASK","Manual label mask","Use an aligned RGB palette PNG or integer NPY, including custom outer garment and accessory labels"),
     ],default="AUTO")
+    auto_texture_items: bpy.props.BoolProperty(name="Auto split contrasting upper garment",default=False,description="Experimental color-panel split after semantic/T-pose separation; ambiguous cases are retained")
     refine_items: bpy.props.BoolProperty(name="Manual item refinement",default=False)
     refine_color_tolerance: bpy.props.FloatProperty(name="Color tolerance",min=0,max=1,default=.12,subtype="FACTOR")
     refine_label: bpy.props.EnumProperty(name="Mark as",items=item_refine.LABEL_ITEMS,default="4")
@@ -318,7 +319,7 @@ class Generate(bpy.types.Operator):
                             has_pose=bool(s.pose_python and pose_python.is_file()), sheet=s.input_mode=="SHEET")
         self._config.update(layered=s.layered,layer_source=s.layer_source,layer_mask=path(s.layer_mask) if s.layer_mask else None,regions=layer_tools.settings_regions(s),production_python=path(s.production_python) if s.production_python else None,
                             schp_model=path(s.schp_model) if s.schp_model else None,
-                            clearance=s.clearance/100,thickness=s.thickness/100,cloth=s.cloth_physics,clean_proxy=s.clean_body_proxy)
+                            clearance=s.clearance/100,thickness=s.thickness/100,cloth=s.cloth_physics,clean_proxy=s.clean_body_proxy,auto_texture=s.auto_texture_items)
         s.last_fbx=""
         s.batch_files=""
         s.batch_done=0
@@ -531,7 +532,7 @@ class Generate(bpy.types.Operator):
                             except Exception as exc:
                                 parser_error="SCHP mask unavailable: "+str(exc)
                         objects, notes=layer_tools.separate(context,objects[0],mode,mask,c["regions"],
-                            c["clearance"],c["thickness"],c["cloth"],arm if rigged else None,c["clean_proxy"],parser_error)
+                            c["clearance"],c["thickness"],c["cloth"],arm if rigged else None,c["clean_proxy"],parser_error,c["auto_texture"])
                         warnings.extend(notes)
                         if not any(o.get("image2human_layer")=="Hair" for o in objects):
                             warnings.append("No hair region detected")
@@ -822,7 +823,7 @@ class Panel(bpy.types.Panel):
         width=max(18,int(context.region.width/8)-5)
         header=layout.row()
         header.label(text="Image2Human FBX",icon="OUTLINER_OB_ARMATURE")
-        header.label(text="v0.8.4")
+        header.label(text="v0.8.5")
         source=layout.box()
         source.label(text="Source image",icon="IMAGE_DATA")
         mode=source.column()
@@ -962,7 +963,7 @@ class Panel(bpy.types.Panel):
                 col.prop(s,name)
             if s.input_mode=="SINGLE": col.operator("image2fbx.generate",text="Generate Custom Mesh").automatic=False
 
-classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes+template_fit.classes+layer_tools.classes+item_refine.classes
+classes=(Settings,TexturedPreview,SelectSource,Generate,FlipFacing,Orient,Rig,EditAlignment,RebindWeights,PoseControls,SaveRiggedBlend,Export,OpenOutput,Panel)+production_tools.classes+template_fit.classes+layer_tools.classes+item_refine.classes+auto_items.classes
 def register():
     global _previews
     _previews=bpy.utils.previews.new()

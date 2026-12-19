@@ -123,13 +123,17 @@ class TextureSampler:
                 raise ValueError("Texture selection needs direct UV coordinates (no mapping nodes)")
         if not uv: raise ValueError("Seed face needs an active UV map")
         image=node.image
-        if image.source not in {"FILE","GENERATED"} or not image.has_data:
+        if image.source not in {"FILE","GENERATED"}:
             raise ValueError("Load a regular baked image (no UDIM or movie)")
         if image not in self.images:
+            # Blender may lazily load a packed file image. Access dimensions
+            # before checking for a missing buffer.
             w,h=image.size
             if not w or not h or image.channels!=4 or self.total_pixels+w*h>MAX_IMAGE_PIXELS:
                 raise ValueError("Use RGBA baked images totaling at most 16 million pixels")
             arr=np.empty(w*h*4,dtype=np.float32)
+            if len(image.pixels)!=len(arr):
+                raise ValueError("Baked image pixel buffer unavailable")
             image.pixels.foreach_get(arr)
             self.images[image]=arr.reshape(h,w,4)
             self.total_pixels+=w*h
@@ -248,7 +252,7 @@ def valid_name(context,obj,name):
     return name
 
 
-def split_selected(context,obj,selected,name):
+def split_selected(context,obj,selected,name,method="Manual face split",notify=True):
     """Partition an existing shell into two meshes without copying any faces twice."""
     if not obj.get("image2human_group") or obj.get("image2human_layer") not in {"Hair","Clothing"}:
         raise ValueError("Select a hair or clothing layer, not the body proxy")
@@ -276,7 +280,7 @@ def split_selected(context,obj,selected,name):
         if len(chosen.data.polygons)+len(new_mesh.polygons)!=count:
             raise RuntimeError("Face partition did not preserve the original count")
         chosen["image2human_item"]=name
-        chosen["image2human_layer_method"]="Manual face split"
+        chosen["image2human_layer_method"]=method
         obj.data=new_mesh
         committed=True
     finally:
@@ -290,9 +294,10 @@ def split_selected(context,obj,selected,name):
                 if data.users==0: bpy.data.meshes.remove(data)
             if new_mesh is not None and new_mesh.users==0: bpy.data.meshes.remove(new_mesh)
     if old_mesh.users==0: bpy.data.meshes.remove(old_mesh)
-    chosen.hide_set(False)
-    human.select_only(context,[chosen])
-    dirty_export(context.scene.image2fbx,f"Created {name}; {count} faces partitioned into two independent objects")
+    if notify:
+        chosen.hide_set(False)
+        human.select_only(context,[chosen])
+        dirty_export(context.scene.image2fbx,f"Created {name}; {count} faces partitioned into two independent objects")
     return chosen
 
 
@@ -413,6 +418,8 @@ def draw(layout,context,s,wrap,width):
         box.operator("image2fbx.grow_texture_selection")
         obj=getattr(context,"edit_object",None)
         if obj and obj.get("image2human_layer") in {"Hair","Clothing"}:
+            if obj.get("image2human_layer")=="Clothing":
+                box.operator("image2fbx.suggest_contrast")
             box.prop(s,"refine_name")
             box.operator("image2fbx.split_selected_item")
             wrap(box,"Select faces to split; the remainder stays on the original item.",width)

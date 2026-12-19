@@ -56,7 +56,7 @@ def settings_regions(s):
     return tuple(value/100 for value in (s.region_hairline,s.region_waist,s.region_shoe_top,s.region_shirt_top,s.region_torso_half))
 
 
-def separate(context,obj,mode,mask,regions,clearance,thickness,cloth,arm,clean,parser_error=""):
+def separate(context,obj,mode,mask,regions,clearance,thickness,cloth,arm,clean,parser_error="",auto_texture=False):
     """Prefer a semantic mask; AUTO can use guarded T-pose cuts on failure."""
     notes=[]
     if mode in {"AUTO","SCHP","MASK"} and mask is not None:
@@ -69,6 +69,9 @@ def separate(context,obj,mode,mask,regions,clearance,thickness,cloth,arm,clean,p
         else:
             notes.append("Separated "+str(len(parts)-1)+" items using "+parts[0]["image2human_layer_method"])
             notes.append("Body remains a covered-surface proxy; inspect hidden geometry")
+            if auto_texture and mode!="MASK":
+                from . import auto_items
+                notes.append(auto_items.split_upper(context,parts))
             return parts,notes
     if mode not in {"AUTO","TPOSE"}:
         raise ValueError(parser_error or "Configured segmentation mask/model unavailable")
@@ -82,6 +85,9 @@ def separate(context,obj,mode,mask,regions,clearance,thickness,cloth,arm,clean,p
                              face_labels=labels,method="Approximate T-pose regions")
     notes.append("Separated "+str(len(parts)-1)+" items using approximate T-pose regions; adjust boundaries or use a mask for accurate items")
     notes.append("Body remains a covered-surface proxy; inspect hidden geometry")
+    if auto_texture:
+        from . import auto_items
+        notes.append(auto_items.split_upper(context,parts))
     return parts,notes
 
 
@@ -147,7 +153,7 @@ class SeparateExisting(bpy.types.Operator):
                     error="SCHP unavailable: "+str(exc)
             hair_arm=arm if arm and arm.data.bones.get("head") else None
             parts,notes=separate(context,obj,mode,mask,settings_regions(s),s.clearance/100,s.thickness/100,
-                                 s.cloth_physics,hair_arm,s.clean_body_proxy,error)
+                                 s.cloth_physics,hair_arm,s.clean_body_proxy,error,s.auto_texture_items)
             if arm and hair_arm is None: notes.append("Original rig has no head bone; hair retains original weights")
             human.select_only(context,[parts[0]])
             s.last_fbx=""
@@ -204,6 +210,10 @@ def draw_options(layout,s,wrap,width):
             for name in ("region_hairline","region_shirt_top","region_waist","region_shoe_top","region_torso_half"):
                 layout.prop(s,name)
         wrap(layout,"T-pose fallback estimates five regions without a model; inspect cuts.",width)
+    if s.layer_source!="MASK":
+        layout.prop(s,"auto_texture_items")
+        if s.auto_texture_items:
+            wrap(layout,"Experimental: split strongly contrasting upper-garment colors; inspect the result.",width)
     for name in ("clearance","thickness","clean_body_proxy","cloth_physics"):
         layout.prop(s,name)
 

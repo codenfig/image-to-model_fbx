@@ -30,6 +30,7 @@ icons={item.identifier for item in bpy.types.UILayout.bl_rna.functions["label"].
 addon.register()
 try:
     settings=bpy.context.scene.image2fbx
+    assert not settings.auto_texture_items
     assert settings.quality=="BALANCED" and settings.creation_rig and settings.smoothing==3
     assert settings.preview_material and settings.facing=="AUTO" and abs(settings.face_detail-.8)<1e-6
     space=SimpleNamespace(shading=SimpleNamespace(type="SOLID"),overlay=SimpleNamespace(show_bones=True))
@@ -64,6 +65,11 @@ try:
     addon.Panel.draw(panel,context)
     assert any(name=="image2fbx.grow_texture_selection" for name,_,_ in panel.layout.calls)
     assert any(name=="image2fbx.mark_item_faces" for name,_,_ in panel.layout.calls)
+    context.edit_object["image2human_layer"]="Clothing"
+    panel.layout.calls.clear()
+    addon.Panel.draw(panel,context)
+    assert any(name=="image2fbx.suggest_contrast" for name,_,_ in panel.layout.calls)
+    del context.edit_object["image2human_layer"]
     context.mode="OBJECT"
     settings.refine_items=False
     settings.layered=False

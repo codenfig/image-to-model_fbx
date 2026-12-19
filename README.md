@@ -1,4 +1,4 @@
-# Image to Model FBX — Human Character Edition 0.8.4 (experimental feature branch)
+# Image to Model FBX — Human Character Edition 0.8.5 (experimental feature branch)
 
 A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
 
@@ -22,7 +22,7 @@ The TripoSR setup retains an existing environment if `run.py --help` succeeds. F
 
 ## One-image workflow (default)
 
-Install `image_to_model_fbx-0.8.4.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+Install `image_to_model_fbx-0.8.5.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
 
 The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
 
@@ -102,7 +102,7 @@ mesh is a collision proxy and real reference results must be inspected.
 
 ### Fix an already-generated fused character (0.8.3)
 
-1. Install this feature-branch version (verify **v0.8.4** or later in Image2FBX).
+1. Install this feature-branch version (verify **v0.8.5** or later in Image2FBX).
    Open your original Blender file or import its FBX. Switch to **Object Mode**
    and select one unseparated character mesh, not just the armature.
 2. In **Creation settings**, enable **Separate hair & clothing**, and choose
@@ -130,6 +130,46 @@ The same covered-surface collision proxy exists beneath extracted shells;
 use the template-body workflow below for an independently modeled body.
 A failed or unsupported split explicitly reports **NOT SEPARATED**; inspect
 the output status rather than assuming the legacy FBX is layered.
+
+### Automatic contrast-based garment refinement (0.8.5)
+
+For a front-facing character with contrasting visible clothes (for example,
+a teal vest over a cream shirt), enable **Auto split contrasting upper
+garment** under separation settings before **GENERATE Model** or **Separate
+selected character**. The optional CPU pass runs after SCHP or T-pose region
+separation, and only attempts to partition the detected upper garment.
+If two substantial, chromatically distinct and spatially coherent color
+regions are found, the second object is named **Upper garment B**. Inspect
+and rename both parts; color alone does not identify individual garment
+instances, layers or clothing types.
+
+The feature is deliberately off by default. It uses direct baked UV colors,
+area-weighted two-region clustering, and connected-panel checks. It leaves
+uncertain, uniformly colored, low-contrast, gradient-like or scattered
+patterns intact rather than forcing a cut. Some strongly contrasting
+patterns can still pass the heuristic. See generation status for whether
+a split was made or skipped. Manual semantic masks take precedence, and the
+automatic pass skips upper garments with cloth modifiers, so manually configure cloth
+modifiers only after reviewing the independent items and pin weights.
+
+To preview a candidate on an existing clothing layer without changing its
+geometry, enable **Manual item refinement**, select the garment, enter Edit
+Mode and Face Select (3), reveal all faces, and click **Detect contrasting
+garment panel**. No manually selected seed is required. Inspect the selected
+faces and adjust them before entering a name and clicking **Split selected
+faces as new item**. If detection abstains, your existing selection is
+unchanged. A supported directly connected baked UV color image is required.
+Detection is limited to 120,000 faces per item and 16 million texture pixels.
+
+No model weights or new dependencies are required. This partitions visible
+surface geometry only; unseen shirt panels, garment patterns/folds and body
+anatomy are not reconstructed. Save the Blender scene and inspect each item
+and the re-exported FBX before using it in production.
+
+[0.8.4 Intel Mac regression and build](https://github.com/codenfig/image-to-model_fbx/actions/runs/50315287871)
+passed all 18 scripts. The 0.8.5 suite adds candidate/rejection tests and
+an automatic generation fixture with a packed two-color UV texture and
+seven independently exported FBX meshes.
 
 ### Refine individual garments and accessories (0.8.4)
 

@@ -328,3 +328,27 @@ See the README for the selection workflow, supported texture limitations and
 template-body alternative. The new synthetic `test_item_refine.py` validates
 persistent face labels, selection, face partition, rig/UV preservation and
 multi-mesh FBX reimport. The Studio panel contract covers the new controls.
+
+
+## 0.8.5 — automatic contrast candidates
+
+The preceding v0.8.4
+[Intel macOS CI run 50315287871](https://github.com/codenfig/image-to-model_fbx/actions/runs/50315287871)
+passed all 18 scripts and the ZIP build. This release introduces a standalone
+`auto_items` module using Blender's BMesh and bundled NumPy only. It uses
+area-weighted deterministic two-color clustering, chromatic (not merely
+brightness) separation, minimum face/area support, residual and margin tests,
+and connected-component area checks. Failing any gate preserves the original
+garment. The optional post-process operates after initial AI or T-pose
+separation; it does not override explicit label masks or split cloth-enabled
+upper garments. New pieces have neutral names and candidate metadata rather
+than asserted semantic labels. Edit Mode can select a candidate without
+splitting it.
+
+The texture sampler now supports lazily loaded packed PNG textures by reading
+dimensions before checking the pixel buffer. No new dependencies, licensing
+obligations or download requirements are introduced by this change. The
+synthetic tests exercise color contrast, low support, continuous gradients,
+grayscale shading, checkerboards, hidden-face handling, exact mesh partition
+and a fixture-engine generation/FBX round-trip. They do not establish
+real-world garment-instance precision or reconstruction of occluded geometry.
