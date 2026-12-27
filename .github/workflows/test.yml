@@ -1,0 +1,27 @@
+name: Test and build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.11", blender: "4.2.*"}
+          - {python: "3.11", blender: "4.5.*"}
+          - {python: "3.13", blender: "5.3.*"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - run: sudo apt-get update && sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6 libxkbcommon0 libegl1
+      - run: pip install "bpy==${{ matrix.blender }}" "numpy<3" pillow
+      - run: python tests/run_all.py
+      - run: python scripts/build_addon.py
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.13'
+        with: {name: image_to_model_fbx, path: dist/*.zip}

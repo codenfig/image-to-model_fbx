@@ -94,6 +94,7 @@ def refresh(context, arm):
         for constraint in list(pb.constraints):
             if constraint.name in {"Image2Human IK", "Image2Human Control Rotation"}:
                 pb.constraints.remove(constraint)
+        if "image2human_ik" in pb: del pb["image2human_ik"]
         if pb.name.startswith("CTRL_"):
             from mathutils import Matrix
             pb.matrix_basis=Matrix.Identity(4)

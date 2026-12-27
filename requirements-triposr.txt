@@ -1,0 +1,22 @@
+# TripoSR's own environment (Python 3.10 or 3.11). Installed by scripts/setup_engine.py.
+# torch 2.2.2 is the last release with Intel macOS wheels.
+torch==2.2.2
+torchvision==0.17.2
+numpy==1.26.4
+numba==0.60.0
+llvmlite==0.43.0
+onnxruntime==1.19.2
+omegaconf==2.3.0
+Pillow==10.4.0
+einops==0.7.0
+transformers==4.35.0
+trimesh==4.0.5
+rembg==2.0.69
+huggingface-hub<1
+imageio[ffmpeg]
+scikit-image<0.26
+xatlas==0.0.9; platform_machine != "arm64"
+# 0.0.9 has no ready-made build for Apple Silicon.
+xatlas>=0.0.10,<0.1; platform_machine == "arm64"
+moderngl==5.10.0; platform_machine != "arm64"
+moderngl>=5.11,<6; platform_machine == "arm64"

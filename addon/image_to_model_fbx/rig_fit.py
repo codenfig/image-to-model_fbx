@@ -1,6 +1,7 @@
 """Approximate anatomical fitting to a front-facing human mesh."""
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from . import arm_trace
 
 
 class Silhouette:
@@ -195,6 +196,17 @@ def fit_joints(obj,lo,hi,landmarks,seed):
                 coords[name+"."+side]=(sil.side_center(z,sign),z)
         coords["head"]=(.5,.97)
         source+=" + T-pose fit"
+    traced={}
+    if t_band is None:
+        crotch=max(.2,coords["hip"][1]-.075)
+        traced=arm_trace.arms(obj,lo,hi,crotch)
+        for name,p in traced.items(): coords[name]=((p[0]-lo.x)/width,(p[2]-lo.z)/height)
+        if traced:
+            source+=" + traced arms"
+            tops=[coords[n][1] for n in ("shoulder.L","shoulder.R") if n in traced]
+            shoulder=sum(tops)/len(tops)
+            coords["chest"]=(coords["chest"][0],shoulder-.01)
+            coords["neck"]=(coords["neck"][0],min(.91,shoulder+.055))
     # Separate anatomical spine and neck rather than one long torso bone.
     hip=coords["hip"];chest=coords["chest"];neck=coords["neck"]
     if chest[1]<=hip[1]: chest=(chest[0],min(.85,hip[1]+.10))
@@ -210,7 +222,10 @@ def fit_joints(obj,lo,hi,landmarks,seed):
     for name,(x,z) in coords.items():
         # Toes extend anteriorly, heels/ankles stay approximately central.
         bias=-.38 if name.startswith("toe.") else -.20 if name.startswith("ball.") else .06 if name.startswith("ankle.") else 0
-        points[name]=sil.snap(x,z,bias)
+        points[name]=Vector(traced[name]) if name in traced else sil.snap(x,z,bias)
+        if name in ("hip","spine_mid","chest","neck","head_base","head"):
+            # Snapping to nearby skin must not bend the spine sideways.
+            points[name].x=lo.x+x*width
     if t_band is not None:
         for name in ("shoulder","elbow","wrist","hand"):
             a,b=points[name+".L"],points[name+".R"]

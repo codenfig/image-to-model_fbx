@@ -1,4 +1,4 @@
-# Isolated environment; do not install into the TripoSR venv.
+# Pose detection has its own environment; do not install into the TripoSR one.
 mediapipe==0.10.20
 numpy==1.26.4
 opencv-contrib-python==4.10.0.84

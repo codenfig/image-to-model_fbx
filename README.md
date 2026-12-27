@@ -1,105 +1,100 @@
-# Image to Model FBX — Human Character Edition 0.7.0
+# Image to Model FBX — Human Character Edition
 
-A Blender 4.2+ extension for **one realistic or stylized full-body human**. Runs TripoSR locally on CPU and adds MediaPipe pose gating, configurable orientation, UV-preserving refinement, experimental humanoid rigging and FBX export. TripoSR remains a general-purpose geometry engine; this release adds human-specific processing, not a newly trained human geometry model.
+A Blender extension that turns one picture of a person or character into a textured, rigged and animated 3D model, ready for Unity, Unreal, Godot or 3D printing. Everything runs on your own computer.
 
-## Upgrade on Intel macOS (including the tested user's MacBookPro16,1)
+**Version 0.9.0.** See [what changed](CHANGELOG.md) and [selling what you make](docs/COMMERCIAL.md).
 
-Keep your working TripoSR environment and downloaded weights. From your existing project root:
+## What you get
 
-```sh
-git pull --ff-only origin main
-# Only for NEW or incomplete TripoSR environments:
-# bash scripts/setup_macos_intel.sh
-bash scripts/setup_pose_macos_intel.sh
-bash scripts/build_addon.sh
-```
+- **FBX and GLB** with textures inside, at real-world height, with a triangle budget and optional LODs
+- **A fitted skeleton**: 21 body bones, up to four weights a vertex, IK hand and foot controls for posing
+- **30 ready-made moves**: idle, walk, jog, sprint, jump, wave, punch, kick, dance, sit and more
+- **Bone names** for Unity Humanoid, Unreal, Mixamo or Blender
+- **STL** sized in millimeters for 3D printing
+- **A license record** beside every export: the tools used, their licenses, and file checksums
 
-If you have not cloned the repository: `git clone https://github.com/codenfig/image-to-model_fbx.git`. The pose setup is isolated in `.pose-venv`, so it cannot change the TripoSR PyTorch environment. It pins MediaPipe 0.10.20 (official CPython 3.10 Intel macOS wheel), NumPy 1.26.4, OpenCV 4.10, JAX 0.4.30 and protobuf 4.x; installation on Intel macOS itself remains to be verified. Legacy MediaPipe Pose is used for compatibility, not the newest API.
+## Which engine runs on my computer?
 
-The TripoSR setup retains an existing environment if `run.py --help` succeeds. For a fresh installation it pins PyTorch 2.2.2, TorchVision 0.17.2, NumPy 1.26.4, Numba 0.60.0, llvmlite 0.43.0 and ONNX Runtime 1.19.2; installs scikit-build-core/pybind11 before torchmcubes compilation; limits native build concurrency to four; and disables the Homebrew cleanup that previously failed. First reconstruction may download model weights. Refer to the upstream [TripoSR README](https://github.com/VAST-AI-Research/TripoSR) for native dependency failures. Do not reinstall a working environment solely for this release.
+| | TripoSR | Pixal3D |
+|---|---|---|
+| Intel Mac | Yes, on the CPU | No |
+| Apple Silicon Mac | Yes, on the CPU | Yes, 32 GB memory recommended |
+| NVIDIA, Linux | Yes | Yes |
+| NVIDIA, Windows | Yes, on the CPU | Yes |
+| AMD, Linux | Yes, on the CPU | Yes |
+| No graphics card | Yes | No |
+| Quality | Good for stylized characters; soft detail | Much finer shape and texture |
 
-## One-image workflow (default)
+**Engine: Automatic** uses Pixal3D when it is installed and ready, and TripoSR otherwise. Pixal3D runs through [image-to-3dlab](https://github.com/Bingeljell/image-to-3dlab) (AssetFurnace).
 
-Install `image_to_model_fbx-0.7.0.zip` in Blender Preferences → Get Extensions → Install from Disk. Press N in the 3D viewport and open Image2FBX. Click **Add Image** and select one full-body human reference. Its preview appears and the **GENERATE Model** button becomes available. Choose your settings, click GENERATE Model in Object Mode, and wait. Adding or changing the image never starts reconstruction on its own. No engine paths or export dialog are required for the normal setup.
+## Install
 
-The build script records your project root in `~/.image2human_fbx.json` when TripoSR is installed. The extension also recognizes `~/Documents/Blenders/image_to_3d` and its image-to-model_fbx subfolder, or the `IMAGE2HUMAN_ROOT` environment variable. Existing manually configured engine paths are retained if valid. If an engine cannot be found, open Advanced and enter the paths or rerun the build script from the working repository. The build uses factory startup to avoid unrelated add-on warnings. It stages each new ZIP before replacing the previous package. After a successful build only the latest versioned add-on ZIP is retained in the add-on directory; failed builds leave previous packages intact, and source files, character exports and unrelated ZIPs are never removed.
-
-The Creation Studio panel offers an image preview, Fast (64/512), Balanced (128/1024, default) and Detail (256/2048) quality presets, texture/rig/ground/smoothing controls, processing stages, regeneration and result tools. Detail takes longer on Intel CPU. The generation workflow detects a pose when MediaPipe is installed, reconstructs at your selected quality, applies orientation (default OBJ forward X, up Z), applies enabled ground/smoothing options, attempts experimental rigging if enabled, and automatically saves a uniquely named FBX under `~/Documents/Image2Human FBX`. Existing FBX files are not overwritten. Click Open FBX folder to locate the result. If the rig fails, a mesh-only FBX may still be saved with a warning; inspect the status. Choosing a human image explicitly confirms it is human; a failed or unavailable pose detector falls back to an approximate mesh-fitted rig with a warning, not a verified pose. Do not use this mode for nonhuman objects. Esc cancels reconstruction.
-
-## Four-character reference sheets
-
-Choose **4-character sheet** before clicking **Add Image**, then select a 2×2 contact sheet with one full-body human per quadrant. **GENERATE 4 Models** crops the sheet in row-major order (A: upper left, B: upper right, C: lower left, D: lower right). Each crop gets its own pose detection, CPU reconstruction, mesh, texture and optional armature. It exports four individually named FBX files (e.g. `sheet_A_character.fbx`) and arranges the imported characters in a 2×2 ground-plane lineup. Output FBXs are exported before scene-only lineup positioning, so each character is independently centered if ground alignment is enabled. Existing scene objects and exports are not replaced.
-
-Crop controls are percentages of the original image. Outer margins are left, top, right and bottom; center gaps are horizontal and vertical full separator widths. For the example 1460×1498 reference screenshot with white outer margins and caption row, approximate starting values are L/T/R/B = 10/1.2/16.6/0.7 and X/Y gaps = 1.1/4.3. Use a clean sheet with complete characters, and adjust these values to avoid clipping or including text. This is a grid crop, not automatic multi-person segmentation. The TripoSR environment already includes Pillow, used by the crop worker. Each character is processed sequentially to reduce peak resource use; four images will take longer than one. If a task fails or is cancelled, completed FBXs remain available. Single-human mode is unchanged.
-
-## Advanced mode
-
-Advanced exposes engine paths, pose Python, explicit human confirmation, source axes, XYZ rotation, height and custom resolution/texture/rig settings. Source axes, rotation and height also apply to the automatic workflow. Custom Generate produces a mesh without automatic FBX export; the GENERATE Model button always exports. For manual generation, inspect the character before applying orientation and rigging, then click Export human FBX. Use a single front-facing human with separate limbs and a simple background. Source coordinates describe x back, y right, z up; tested Blender OBJ import maps selected forward to +Y. Correct any remaining orientation before rigging. Height 0 preserves scale. Nonzero height normalizes height in Blender units. Smoothing does not retopologize the model. The exporter includes the associated armature and packed textures, and does not bake animation. If an external mesh is imported, explicitly confirm it is human before rigging/export.
-
-## Anatomical rig fitting and alignment
-
-v0.6.0 estimates 21 deform bones, including pelvis, lower spine, chest, neck, head, bilateral clavicles, upper arms, forearms, hands, thighs, shins, feet and toes. Pose landmarks guide placement when available. When pose detection fails, a mesh silhouette estimates neck/crotch levels and limb centers for front-facing upright characters. Front/back ray intersections refine joint depth instead of placing every joint on a single plane. Bone chains connect where joints coincide, left/right bone colors distinguish sides, and normalized proximity skin weights penalize cross-body assignment.
-
-Generate with Humanoid rig enabled for the new fitter. Previously generated rigs are not silently changed. Select one character mesh or armature, click **Edit Bone Alignment**, inspect from front and side views, and move the joints in armature Edit Mode. Return to Object Mode and click **Recalculate Skin Weights** to explicitly replace the existing deform weights from the edited joints (unrelated groups are retained). Inspect deformation in Pose Mode before exporting the selected FBX again. For an older rig, regenerate from its source image to obtain the new IK-enabled skeleton.
-
-Mesh fitting remains heuristic: loose hair, clothing, touching limbs, side/back views, fused geometry and truncated references can mislead it. This is not a validated anatomical model, finger/face rig, or production skinning system. The synthetic stylized humanoid regression checks neck/limb position, forward toes, hierarchy and weight normalization; real character accuracy needs manual inspection.
-
-## Smooth surface and automatic body IK (0.6.0)
-
-Surface polish defaults to three iterations on new settings. Smooth shading plus seam-aware, displacement-limited two-pass Taubin smoothing reduces small surface bumps without decimation, shrinking unboundedly, or replacing UVs and textures. True open boundaries are pinned. Set polish to 0 to keep the original vertex positions or use Detail for more reconstruction samples (slower on CPU). Existing saved smoothing settings are retained.
-
-The automatic rig contains **21 deform bones plus nine non-deforming controls**: root, two hands, two feet, two elbow poles and two knee poles. In Blender select one character and click **Pose Character**. In Pose Mode, move the hand or foot controls to drive the arms/legs, and move the elbow or knee poles to steer bending. Rotate the hand/foot controls for orientation; the root moves the whole character. Spine, neck, head, clavicles, and toes are posed directly. Volume-preserving skinning reduces joint collapse. IK is calibrated against the generated rest pose; a limb with an unsafe fit remains in FK and the workflow reports a warning. Review the fitted pose before animation.
-
-Select a single rig, Edit Bone Alignment, and Recalculate Skin Weights to refit controllers and regenerate weights from edited rest joints. This resets the control transforms; do this before creating animations. Save Rigged Blender File saves a copy of the whole scene with native controls and textures. Automatic FBX export retains the deform hierarchy and weights (including any necessary parent bone) but does not bake animation or transfer Blender IK constraints. Use the .blend file for the native IK workflow.
-
-No single-image method can guarantee missing anatomy, separated fingers, clean topology, facial expression controls, or correct hidden surfaces. These controls cover the body, not a full facial/finger animation rig.
-
-## T-pose and textured preview (0.6.1)
-
-The automatic workflow now switches the viewport to Material Preview when **Show textured result** is enabled (default). Gray Solid shading does not mean that the exported FBX is missing textures. Click **Textured Preview** to inspect the colored model without skeleton clutter; **Pose Character** and **Edit Bone Alignment** show the bones again. You can disable auto-preview if your GPU is slow.
-
-For near-frontal T-poses, a narrow bilateral arm band in the mesh silhouette triggers a specialized fit for shoulder, elbow, wrist, hand, spine and bilateral leg joint placement. The root is placed near the feet. This is a heuristic for horizontally extended arms, not an automatic reposing system. Arms-down characters retain the previous fitter. The texture is still reconstructed by TripoSR, and more geometry resolution cannot recreate missing facial details. Use the original high-resolution full-body image, rather than a screenshot or thumbnail, with a neutral background and uncropped hands and feet. Inspect the material preview before deciding whether an output needs geometry repair.
-
-Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_t_pose.py`.
-
-## Forward-facing correction (0.6.2)
-
-Creation settings include **Facing direction**: Auto (default), Keep or Reverse. Auto compares the depth of both shoe silhouettes with the ankles after axis conversion, rotates a confidently backward-facing mesh 180° around Z before rigging and export, and otherwise retains the nominal orientation. Ambiguous cases are reported as unverified. Auto is skipped when a custom XYZ correction is nonzero. Reverse explicitly turns the result 180° before bone fitting. Generation finishes in front orthographic view (-Y, Z up) so the view itself doesn't accidentally show the back.
-
-For an existing result select one mesh or its associated armature in Object Mode and click **Flip Facing 180°**. This turns the character and its rig together, preserves their relative transforms, and does not overwrite the old FBX. Export Selected FBX to a new file to keep the correction. If the original rig was fitted backward, regenerate with Reverse for better anatomical fitting. The shoe-depth heuristic may be unreliable for unusual shoes, occluded feet or non-frontal poses, so it is not a guarantee of facing direction.
-
-Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_facing.py`.
-
-## Reference-guided facial texture detail (0.7.0)
-
-With Bake texture enabled, **Facial detail** (default 0.8, range 0–1) blends visible facial colors from TripoSR's prepared reference image into the exported UV atlas. The CPU-only pass aligns the upper foreground/head bounds with the fitted head, projects onto front-visible surface texels, excludes occluded geometry and background, and fades around the head boundaries. It retains the original body and rear texture, geometry, UVs and rig, packs the enhanced PNG and embeds it in the FBX. It is skipped with a warning when the image or atlas is unavailable or the alignment is unsuitable. Set strength to zero if it creates doubled or misplaced features. A clear frontal image and corrected orientation are important.
-
-This is a reference texture projection, not facial geometry reconstruction, independent eyes, eyelids, facial animation, or guaranteed likeness. Eyes or wrinkles may be misaligned when the 3D geometry does not match the image. Use an original, sharp full-body input rather than a thumbnail; choose Detail and inspect via Textured Preview with the bones hidden. Existing FBX files are untouched: regenerate to apply the new texture. No new AI dependencies are required.
-
-Regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_face_detail.py` (synthetic eyes, rear/body texture preservation, UV/geometry preservation, packed texture and FBX round trip).
-
-## Model choices and limitations
-
-- [TripoSR](https://github.com/VAST-AI-Research/TripoSR): verified by the user on Intel CPU for OBJ generation; good baseline for preserving stylized clothing/hair, but may merge limbs or invent the back. Texture quality and new pipeline need real-image evaluation.
-- [MediaPipe Pose](https://pypi.org/project/mediapipe/0.10.20/): 33 landmarks, CPU-compatible wheel. Detects one dominant pose, not proof of exactly one human; poor results on occlusion and exaggerated cartoons. 2D joint estimates are not calibrated to reconstructed 3D mesh.
-- [ECON](https://github.com/YuliangXiu/ECON), [PIFuHD](https://github.com/facebookresearch/pifuhd), [SMPL-X](https://github.com/vchoutas/smplx): consider as future research backends for realistic human anatomy and clothing. Their dependencies, fitting, licenses/model access and acceleration need separate evaluation; none is bundled or integrated. Parametric realistic body priors may distort cartoon proportions.
-- No automatic retopology, face rig, fingers, cloth physics, perfect likeness or production animation guarantee. Pose-derived bones assume a frontal character; side/back poses and unusual body proportions require manual adjustments. A human image does not reveal its back.
-- Add-on code is GPL-3.0-or-later; external engines and weights have independent licenses. Read their terms before distributing assets or commercializing the system.
-
-## Development tests
+You need Blender 4.2 or newer, Git, and Python 3.10 or 3.11 (or [uv](https://docs.astral.sh/uv/), which fetches Python for you).
 
 ```sh
-python3 -m compileall -q addon scripts tests
-bash -n scripts/setup_macos_intel.sh scripts/setup_pose_macos_intel.sh
-blender -b --factory-startup --python-exit-code 1 --python tests/blender_smoke.py
+git clone https://github.com/codenfig/image-to-model_fbx.git
+cd image-to-model_fbx
+python3 scripts/setup_engine.py       # TripoSR and pose detection; asks before downloading
+python3 scripts/build_addon.py        # makes dist/image_to_model_fbx-0.9.0.zip
 ```
 
-The smoke test uses synthetic mesh geometry to check registration, import axes, height/ground alignment, UV texture packing, pose/template joint mapping, 21 deform bones plus nine controls, normalized weights, FBX export and re-import. Actual MediaPipe detection, TripoSR subprocess integration, character quality and Blender 4.5 Intel macOS still require local end-to-end testing.
+For Pixal3D, also run `python3 scripts/setup_engine.py --pixal3d`. It needs uv, and says what it will download first.
 
-The Studio panel contract test checks registration, icon names, quality defaults, and draw branches using Blender without a display: `blender -b --factory-startup --python-exit-code 1 --python tests/test_studio_panel.py`. The visual layout and actual reconstruction still require testing in the Blender UI.
+In Blender: **Edit → Preferences → Get Extensions → ⌄ → Install from Disk**, and pick the ZIP. Press **N** in the 3D view and open **Image2FBX**.
 
-Sheet crop regression: `python tests/test_sheet_worker.py` (Pillow required). The fixture-engine integration test in `tests/test_creation_pipeline.py` verifies four separate rigged FBX exports and a nonoverlapping 2×2 scene arrangement. It does not measure real AI reconstruction quality.
+**Upgrading from 0.7?** Run `git pull`, then `python3 scripts/build_addon.py`, and install the new ZIP. A working TripoSR install is kept.
 
-Rig fitting regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_rig_fit.py`.
+`python3 scripts/setup_engine.py --check` says what is ready.
 
-Surface polish regression: `blender -b --factory-startup --python-exit-code 1 --python tests/test_surface.py`. The rig regression also exercises hand IK motion, rest-pose alignment and editing/rebinding.
+## Use
+
+1. **Add Image.** Best: one full-body character from the front, arms held a little away from the body (an A-pose), plain background, original resolution.
+2. Pick your settings. Turn on **Add idle, walk and jog** for an animated result.
+3. **GENERATE Model.** Files are saved in `Documents/Image2Human FBX`; change the folder in the add-on's preferences. Nothing is ever overwritten.
+
+Then, with the character selected:
+
+- **Moves → Add Move** adds any of the 30 moves. Each becomes its own clip in the FBX or GLB. **Arm spread** keeps hands out of bulky bodies.
+- **Pose Character** goes back to the IK controls. The moves stay on the character.
+- **Edit Bone Alignment**, then **Recalculate Skin Weights**, corrects a joint. Do this before adding moves: they are made for the joints as they were, and are removed.
+- **Flip Facing 180°** if the character faces backward.
+- **Export FBX / GLB / STL** saves it again with the current export settings.
+
+**Four characters at once:** choose **4-character sheet** and use a picture with one character in each quarter. The margin and gap settings trim borders and captions.
+
+**A back view** (Pixal3D only) replaces guesswork about the character's back. It needs one more download: in the image-to-3dlab folder, run `python scripts/bootstrap_pixal3d.py --multiview`.
+
+## When something goes wrong
+
+| You see | Do this |
+|---|---|
+| TripoSR not found | Run `python3 scripts/setup_engine.py`, or set the paths under Advanced |
+| "full log: …" | Open that file; it holds everything the engine printed |
+| Texture baking failed | TripoSR needs OpenGL to bake. Run Blender on the computer itself, not over remote desktop |
+| Graphics card out of memory | Advanced → **Run TripoSR on CPU only** |
+| "Pose not verified" | The picture had no clear full body, so the rig was fitted from the mesh. Check the joints |
+| Bent or misplaced arm | Use an A-pose picture with visible gaps between arms and body, or edit the bones |
+| Eyes doubled or shifted | Lower **Facial detail** |
+
+## Limits
+
+- One picture does not show the back or anything hidden; the engine invents it.
+- No finger, face or cloth rig. Hands move as one piece.
+- Loose hair, long skirts, wide sleeves and arms fused to the body can mislead the rig. Check each character before you ship it.
+- Topology is a reduced triangle mesh, not hand-made quads.
+- STL export does not repair holes. Check the model in your slicer.
+
+## What has been tested
+
+Automated tests run the real add-on in Blender 4.2, 4.5 and 5.3 on Linux: generation, rigging, moves, FBX and GLB export and re-import, cancelling and failure. The setup script was run in full on Linux; for macOS and Windows, only the availability of every pinned package was checked.
+
+Not yet tested: Pixal3D's and TripoSR's real model weights with this version, macOS and Windows end to end, and import into Unity and Unreal themselves.
+
+```sh
+pip install bpy pillow        # Blender as a Python module
+python tests/run_all.py
+```
+
+## License
+
+GPL-3.0-or-later, with parts under Apache-2.0 from image-to-3dlab. See [NOTICE](NOTICE.md).

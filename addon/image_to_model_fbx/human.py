@@ -1,6 +1,7 @@
 """Geometry and rigging helpers; coordinates assume upright Blender Z, front -Y."""
 import math
 import bpy
+import numpy as np
 from mathutils import Vector, Euler
 from .rig_fit import fit_joints
 from .surface import polish
@@ -57,7 +58,6 @@ def facing_from_feet(objects):
     Blender's front view faces the model from -Y. Returns "FORWARD",
     "BACKWARD", or "UNKNOWN" (no reliable bilateral cue).
     """
-    import numpy as np
     samples=np.array([tuple(obj.matrix_world @ v.co) for obj in objects for v in obj.data.vertices])
     if len(samples)<40: return "UNKNOWN"
     lo,hi=samples.min(axis=0),samples.max(axis=0)
@@ -162,41 +162,92 @@ def joint_positions(lo, hi, landmarks):
     return {k:point(*v) for k,v in defaults.items()}
 
 
-def skin_weights(obj, arm):
-    """Normalize up to four proximity weights; penalize crossing body sides."""
+MAX_INFLUENCES = 4
+
+
+def proximity_weights(obj, arm, bones):
+    """[vertices, bones] weights from bone distance; penalizes crossing body sides."""
+    points=np.empty(len(obj.data.vertices)*3)
+    obj.data.vertices.foreach_get("co",points)
+    world=np.array(obj.matrix_world)
+    points=points.reshape(-1,3)@world[:3,:3].T+world[:3,3]
     lo,hi=bounds([obj])
     height=max(hi.z-lo.z,1e-6)
     center=(lo.x+hi.x)/2
-    groups={}
-    segments=[]
-    for b in arm.data.bones:
-        if not b.use_deform: continue
+    distances=np.empty((len(points),len(bones)))
+    for i,b in enumerate(bones):
+        a=np.array(arm.matrix_world @ b.head_local)
+        d=np.array(arm.matrix_world @ b.tail_local)-a
+        t=np.clip((points-a)@d/max(d@d,1e-12),0,1)
+        distances[:,i]=np.linalg.norm(points-a-t[:,None]*d,axis=1)
+        side=1 if b.name.endswith(".L") else -1 if b.name.endswith(".R") else 0
+        if side:
+            distances[(points[:,0]-center)*side < -height*.035,i]+=height*.12
+    return 1/(distances+max(height*.018,1e-6))**5
+
+
+def heat_weights(context, obj, arm, bones):
+    """Blender's bone-heat weights as [vertices, bones], or None if they do not solve.
+
+    Runs on a throwaway copy, so a failure leaves the character untouched.
+    """
+    copy=obj.copy(); copy.data=obj.data.copy()
+    copy.vertex_groups.clear(); copy.modifiers.clear(); copy.parent=None
+    copy.matrix_world=obj.matrix_world.copy()
+    context.collection.objects.link(copy)
+    selected=list(context.selected_objects); active=context.view_layer.objects.active
+    try:
+        select_only(context,[copy,arm])
+        context.view_layer.objects.active=arm
+        bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+        column={copy.vertex_groups[b.name].index:i for i,b in enumerate(bones) if b.name in copy.vertex_groups}
+        table=np.zeros((len(copy.data.vertices),len(bones)))
+        for v in copy.data.vertices:
+            for g in v.groups:
+                if g.group in column: table[v.index,column[g.group]]=g.weight
+        # Every bone must have found some skin, and nearly every vertex a bone.
+        if (table.sum(axis=1)>1e-4).mean()<.98 or not (table.max(axis=0)>.05).all():
+            return None
+        return table
+    except RuntimeError:
+        return None
+    finally:
+        data=copy.data
+        bpy.data.objects.remove(copy,do_unlink=True)
+        bpy.data.meshes.remove(data)
+        for o in context.selected_objects: o.select_set(False)
+        for o in selected: o.select_set(True)
+        context.view_layer.objects.active=active
+
+
+def skin_weights(obj, arm, context=None):
+    """Up to four normalized weights a vertex. Bone heat when it solves, else proximity."""
+    bones=[b for b in arm.data.bones if b.use_deform]
+    if not bones: raise ValueError("No deform bones found")
+    table=proximity_weights(obj,arm,bones)
+    method="Proximity"
+    heat=heat_weights(context,obj,arm,bones) if context else None
+    if heat is not None:
+        solved=heat.sum(axis=1)>1e-4
+        table[solved]=heat[solved]
+        method="Bone heat"
+    top=np.argsort(-table,axis=1,kind="stable")[:,:MAX_INFLUENCES]
+    kept=np.take_along_axis(table,top,axis=1)
+    kept/=kept.sum(axis=1,keepdims=True)
+    kept[kept<=1e-4]=0
+    kept/=kept.sum(axis=1,keepdims=True)
+    everything=list(range(len(obj.data.vertices)))
+    groups=[]
+    for b in bones:
         group=obj.vertex_groups.get(b.name) or obj.vertex_groups.new(name=b.name)
-        # Remove only this rig's weights; keep unrelated vertex groups.
-        if len(obj.data.vertices): group.remove(list(range(len(obj.data.vertices))))
-        groups[b.name]=group
-        a=arm.matrix_world @ b.head_local
-        end=arm.matrix_world @ b.tail_local
-        direction=end-a
-        segments.append((b.name,a,direction,max(direction.length_squared,1e-12)))
-    if not segments: raise ValueError("No deform bones found")
-    eps=max(height*.018,1e-6)
-    for v in obj.data.vertices:
-        q=obj.matrix_world @ v.co
-        distances=[]
-        for name,a,d,l2 in segments:
-            t=max(0.,min(1.,(q-a).dot(d)/l2))
-            dist=(q-a-d*t).length
-            side = 1 if name.endswith(".L") else -1 if name.endswith(".R") else 0
-            if side and (q.x-center)*side < -height*.035:
-                dist+=height*.12
-            distances.append((dist,name))
-        nearest=sorted(distances)[:4]
-        weights=[1/(dist+eps)**5 for dist,_ in nearest]
-        total=sum(weights)
-        kept=[(name,w) for (_,name),w in zip(nearest,weights) if w/total>0.0001]
-        total=sum(w for _,w in kept)
-        for name,w in kept: groups[name].add([v.index],w/total,'REPLACE')
+        # Replace only this rig's weights; keep unrelated vertex groups.
+        group.remove(everything)
+        groups.append(group)
+    for index,(columns,values) in enumerate(zip(top.tolist(),kept.tolist())):
+        for column,value in zip(columns,values):
+            if value: groups[column].add([index],value,"REPLACE")
+    obj["image2human_weights"]=method
+    return method
 
 
 def rig(context, obj, landmarks):
@@ -204,6 +255,17 @@ def rig(context, obj, landmarks):
         raise ValueError('Mesh already has a parent or rig')
     if not obj.data.vertices:
         raise ValueError('Empty mesh')
+    before=set(bpy.data.objects)
+    try:
+        return _build_rig(context,obj,landmarks)
+    except Exception:
+        # Do not leave half a skeleton in the user's scene.
+        for left in set(bpy.data.objects)-before:
+            bpy.data.objects.remove(left,do_unlink=True)
+        raise
+
+
+def _build_rig(context, obj, landmarks):
     lo,hi=bounds([obj])
     p,source=fit_joints(obj,lo,hi,landmarks,joint_positions(lo,hi,landmarks))
     # Low-quality/non-surface fallback still supports the extended bone chain.
@@ -248,7 +310,7 @@ def rig(context, obj, landmarks):
     finally:
         bpy.ops.object.mode_set(mode='OBJECT')
     controls.decorate(arm)
-    skin_weights(obj,arm)
+    skin_weights(obj,arm,context)
     matrix=obj.matrix_world.copy(); obj.parent=arm; obj.matrix_world=matrix
     mod=obj.modifiers.new('Humanoid deformation','ARMATURE'); mod.object=arm
     mod.use_deform_preserve_volume=True

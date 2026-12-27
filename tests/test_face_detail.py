@@ -2,8 +2,8 @@
 import sys
 import tempfile
 from pathlib import Path
-from mathutils import Vector
 import bpy
+from mathutils import Vector
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"addon"))
 import image_to_model_fbx as addon
